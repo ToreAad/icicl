@@ -80,13 +80,19 @@
 
 (defstruct (usage (:constructor make-usage (name))) name (self 0) (total 0))
 
+(defun main-child (node)
+  "The child with at least 99 percent of NODE's samples, or NIL."
+  (find-if (lambda (child) (>= (node-total child) (* 99/100 (node-total node))))
+           (node-children node)))
+
 (defun essential (node)
   "NODE, or the frame below it where a program starts: past the frames that
-only SBCL's way of starting threads puts there. Second value: names passed."
+only SBCL's way of starting threads puts there, and the odd sample in them.
+Second value: names passed."
   (loop with passed = '()
-        for child = (first (node-children node))
-        while (and child (null (rest (node-children node))) (zerop (node-self child))
-                   (system-name-p (node-name child)))
+        with few = (/ (node-total node) 100)
+        for child = (main-child node)
+        while (and child (<= (node-self child) few) (system-name-p (node-name child)))
         do (push (node-name child) passed)
            (setf node child)
         finally (return (values node (reverse passed)))))

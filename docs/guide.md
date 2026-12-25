@@ -1,0 +1,225 @@
+# User guide
+
+- [Starting icicl](#starting-icicl)
+- [Connecting to your program](#connecting-to-your-program)
+- [Reading a profile](#reading-a-profile)
+- [Choosing what to measure](#choosing-what-to-measure)
+- [What it does to your program](#what-it-does-to-your-program)
+- [When something goes wrong](#when-something-goes-wrong)
+- [The other pages](#the-other-pages)
+- [Security](#security)
+
+If you have not used icicl before, begin with [Getting started](getting-started.md).
+
+## Starting icicl
+
+```shell
+nix run github:ToreAad/icicl
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--port N` | Serve the page on port N. The default is 8420. |
+| `--no-browser` | Do not open a browser. |
+| `--version` | Print the version and exit. |
+
+Put options after `--`, so that Nix passes them on:
+
+```shell
+nix run github:ToreAad/icicl -- --port 9000 --no-browser
+```
+
+Ctrl C stops icicl, and with it any profiling.
+
+## Connecting to your program
+
+icicl needs a port where your program runs Slynk, the server of
+[SLY](https://github.com/joaotavora/sly), or Swank, the server of
+[SLIME](https://github.com/slime/slime). Both work, in the field called **Slynk port**.
+
+### From the REPL, with or without an editor
+
+Evaluate one of these in your program:
+
+```lisp
+(require :asdf)
+(asdf:load-system "slynk")                       ; if it is not loaded
+(slynk:create-server :port 4005 :dont-close t)
+```
+
+```lisp
+(require :asdf)
+(asdf:load-system "swank")
+(swank:create-server :port 4005 :dont-close t)
+```
+
+With Quicklisp, load them with `(ql:quickload :slynk)` or `(ql:quickload :swank)`.
+`:dont-close t` keeps the port open after the first connection; icicl makes several.
+
+If you started your Lisp with `M-x sly` or `M-x slime`, the server is already loaded, but
+the port your editor uses may be closed to others. Open a second one with
+`create-server` as above. If 4005 is taken, choose another number.
+
+### In a program that you start or ship
+
+Put the same call where your program starts. It opens a door through which any
+program on the machine can run code in yours, so make it something you turn on, for
+example with an environment variable:
+
+```lisp
+(let ((port (uiop:getenvp "MY_APP_SLYNK_PORT")))
+  (when port
+    (slynk:create-server :port (parse-integer port) :dont-close t)))
+```
+
+An executable made with `save-lisp-and-die` works if Slynk or Swank was loaded when it
+was saved. icicl also needs SBCL's contribution `sb-sprof`, which such a program often
+cannot find. icicl then loads its own copy into the program, and that works only
+if both use the same version of SBCL. To avoid the question, put
+`(require :sb-sprof)` in your build.
+
+### On another machine
+
+icicl and the program must be on the same machine. Run icicl there, and bring its page to
+you through SSH:
+
+```shell
+ssh -L 8420:localhost:8420 you@server      # then, on the server:
+nix run github:ToreAad/icicl -- --no-browser
+```
+
+Open <http://localhost:8420> on your own machine.
+
+## Reading a profile
+
+A profile is made of samples. Many times a second, SBCL notes the stack of a running
+thread: which function it is in, and who called it. icicl gathers these for a second at a
+time and adds them up.
+
+### The figures at the top
+
+| Figure | Meaning |
+| --- | --- |
+| Processor use | Percent of one core. More than 100% means several threads are busy at once. |
+| Samples | How many samples the rest of the page is based on. |
+| Unsampled | Pause in sampling each second, while the samples are added up. The program runs on, but what it does then is not seen. |
+
+The chart below them covers the last two minutes, whatever range you choose for the
+graph. Point at a bar to see its value.
+
+**Look at the number of samples before you trust a percentage.** At 2,000 samples, a
+function shown at 5% really is close to 5%. At 30 samples, it may have been a
+single stack. If your program is mostly idle, choose **1 min** or **5 min** to gather more.
+
+### The graph
+
+- **Down is deeper.** Under **All threads** is a row of threads, and under each thread
+  its functions. A box was called by the box above it.
+- **Width is the share of samples** in a function and everything it calls.
+- **Left to right is not time.** Boxes are in alphabetical order, so they stay put
+  while the profile is updated.
+- **Color strength** is how much of a box's share is spent in the function itself.
+- **Green** is your program and its libraries; **gray** is SBCL and C.
+
+Point at a box for its full name and numbers. Click it to zoom in; click a box above
+it, or **All threads**, to zoom out. Names are shown without their package, and boxes too
+narrow for a name have none. The functions SBCL uses to start a thread are left out.
+
+### The table
+
+**Itself** is the share spent in the function's own code: this is where the work happens.
+**With callees** also counts everything it calls: this shows which part of
+your program asked for the work. Click a heading to sort by it. A good way in is to start
+with the largest **Itself**, then follow **Called by** up to code of your own.
+
+The table shows the 18 costliest functions.
+
+### Surprises in Lisp profiles
+
+- **A caller is missing.** When a function ends by calling another, SBCL can let the second
+  take its place on the stack, so the first is not there to be seen. Compiling with
+  `(declaim (optimize (debug 3)))` keeps them, at some cost in speed.
+- **A function never appears.** It may be compiled into its callers: local functions,
+  functions declared `inline`, and accessors often are.
+- **Names like `(lambda (x) :in draw)`** are functions without a name of their own, here one
+  inside `draw`. `(flet body :in draw)` is a local function; `(fast-method area (circle))`
+  is a method.
+- **`C code in libSDL3.so.0`** is all the time in a C library whose functions have no names to show.
+- **`unnamed function`** is code that was compiled while the program ran, such as a form
+  you evaluated, and that no longer can be named.
+
+## Choosing what to measure
+
+| Choice | A sample is taken | Use it when |
+| --- | --- | --- |
+| **CPU time** | For every 1/200 second of processor time used | The program is busy, and you want it faster. Begin here. |
+| **Allocation** | When a thread has used up its current stretch of memory | It collects garbage too often, or pauses. |
+| **Elapsed time** | Every 1/200 second, for every thread, busy or not | It is slow without being busy: it waits for files, the network, locks or `sleep`. |
+
+To change, press **Stop**, choose, and press **Start** again. This begins a new
+profile.
+
+**Allocation** counts samples, not bytes. Whoever allocates most is sampled most, which is
+what you need to find it, but do not read the numbers as sizes.
+
+**Elapsed time** shows every thread, and most threads in most programs are waiting for
+something. Click the thread you care about to see it alone.
+
+## What it does to your program
+
+The first time, icicl loads two things into your program: `sb-sprof`, SBCL's own profiler,
+and a package called `icicl-agent`. While profiling, a thread called `icicl collector`
+gathers the samples and sends them to icicl. When you stop, the thread ends; the packages
+stay until the program does. No function of yours is changed.
+
+The cost is small but not zero. In a game that draws 30 frames a second, profiling
+dropped no frames, though the slowest frames were some milliseconds slower. Slynk is
+used only when you press Start and when you click a function for its source, so a
+program that serves Slynk on its main thread is not disturbed in between.
+
+- Closing the browser tab does **not** stop profiling. Press **Stop**, or stop icicl.
+- icicl profiles one program at a time, and all its windows show the same one.
+- Do not use `sb-sprof` yourself in the program meanwhile. There is only one
+  profiler in each Lisp, and you would disturb each other.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| Nothing answers on port N | Check the number, and that the program called `create-server` with `:dont-close t`. |
+| The profiler could not load there | The rest of the message says why. In a saved executable, the usual reason is another version of SBCL than icicl's; put `(require :sb-sprof)` in its build. |
+| The profiler was started there, but does not connect back | The program must be on the same machine as icicl, and not in a container or sandbox with a network of its own. |
+| The program has ended or no longer answers | It stopped or crashed. The last samples are still shown. |
+| It never gets past "Connecting", or times out | Slynk may be served by a thread that is busy. icicl can start only when that thread gets round to it. |
+| Few samples, or none | The program is idle. Try **Elapsed time**, or a longer range. |
+| Its source is not known, or not on this machine | The function was typed at a REPL rather than loaded from a file, or the file has been moved. C functions have no source here. |
+| The source shown is not the right function | The file was edited after it was loaded. Load it again. |
+| icicl could not start | Usually, port 8420 is in use, perhaps by another icicl. Choose another with `--port`. |
+
+If your problem is not here, please
+[open an issue](https://github.com/ToreAad/icicl/issues) with your version of SBCL and the
+message you got.
+
+## The other pages
+
+icicl is itself a running Lisp program, and the other pages show icicl, **not** the program
+you profile. (To profile icicl, choose **This image** beside the port.)
+
+- **This image**: memory, garbage collections and threads.
+- **Symbols**: every package and definition, with documentation, source, callers and
+  machine code.
+- **Listener**: evaluates forms. Enter evaluates, Shift Enter starts a new line, and
+  Ctrl ↑ and Ctrl ↓ recall earlier input. Click a result to inspect it.
+- **Ctrl K** goes to any page, action or definition by name.
+
+## Security
+
+A Slynk or Swank server lets whoever connects run any code as you, and so does icicl's
+listener. Therefore:
+
+- icicl's page is served to your own machine only, on 127.0.0.1, and icicl refuses requests
+  that come from other web sites open in your browser.
+- The samples travel over a local connection, protected by a key made for each profile.
+- Neither icicl nor Slynk asks for a password. Do not put them behind a public proxy or on
+  a network. To reach them from another machine, [use SSH](#on-another-machine).
+- On a machine shared with others, their programs can also connect to these ports.

@@ -89,6 +89,15 @@
                        collect (list (usage-name u) (usage-self u) (usage-total u))))))
     (is (equal '(("f" . 7)) (callers-in root "g")))))
 
+(test startup-frames-are-passed
+  (let ((root (make-node "thread")))
+    (merge-tree root '("thread" 0 ("sb-thread::run" 1 ("sb-impl::odd" 1)
+                                   ("app::main" 0 ("app::work" 500)))))
+    (finish-tree root)
+    (multiple-value-bind (node passed) (icicl::essential root)
+      (is (equal '("sb-thread::run") passed))
+      (is-true (icicl::find-path node '("app::main" "app::work"))))))
+
 (defun burn (seconds)
   (loop with end = (+ (get-internal-real-time) (* seconds internal-time-units-per-second))
         while (< (get-internal-real-time) end)
