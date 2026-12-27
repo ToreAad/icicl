@@ -4,7 +4,7 @@ In this guide you connect icicl to a program that is too slow, find out why, and
 fix it without stopping it. It takes about ten minutes.
 
 You need [Nix](https://nixos.org/download/) with
-[flakes enabled](https://wiki.nixos.org/wiki/Flakes), on Linux. Nix fetches SBCL
+[flakes enabled](https://wiki.nixos.org/wiki/Flakes), on Linux with a desktop. Nix fetches SBCL
 and everything else. You should be able to read simple Common Lisp.
 
 ## 1. Start the program
@@ -59,7 +59,7 @@ Leave the program running. In a second terminal, in the same directory:
 nix run .
 ```
 
-Your browser opens <http://localhost:8420>. Enter `4010` as the **Slynk port** and
+A window opens. Enter `4010` as the **Slynk port** and
 press **Start**. After a second or two the first measurements appear, and new ones
 arrive every second:
 
@@ -68,7 +68,7 @@ arrive every second:
 ## 3. Read the graph
 
 icicl looks at the program 200 times a second and notes which function is running
-and who called it. The graph under **Calls** adds up those samples:
+and who called it. The graph in **Calls** adds up those samples:
 
 - **Each box is a function**, and the boxes below it are the functions it called.
   Read downward: `run` called `count-text`, which called `count-word`.
@@ -78,8 +78,8 @@ and who called it. The graph under **Calls** adds up those samples:
   ones below it. Green boxes belong to the program and its libraries, gray boxes to
   SBCL and C.
 
-The table below says the same in numbers. `string=*`, which compares two strings,
-takes 58% of the time **itself**. `find` takes 25% itself, but 95% **with callees**,
+The table under **Functions** says the same in numbers. `string=*`, which compares two strings,
+takes 59% of the time **itself**. `find` takes 24% itself, but 94% **with callees**,
 that is, including the comparisons it asks for.
 
 So this program spends its life comparing strings on behalf of `find`. That is
@@ -87,8 +87,8 @@ SBCL's own function, and surely not at fault. Who keeps calling it?
 
 ## 4. Follow it to the source
 
-Click `find` in the graph. The graph zooms in, and the panel at the lower right shows
-its source and who called it. Click **count-word** after "Called by":
+Click `find` in the graph. The graph zooms in, and **Function**, at the lower right,
+shows who called it and its source, if that is known. Click **count-word** after "Called by":
 
 ![count-word, with its source](images/count-word.png)
 
@@ -133,7 +133,7 @@ terminal, where the program is still running, and paste this at the `*` prompt:
 SBCL warns that you are redefining three functions, which is what you want. The
 program uses the new ones from its next call.
 
-Now look at the browser. Click **All threads** at the top of the graph to zoom out, and
+Now look at icicl. Click **All threads** at the top of the graph to zoom out, and
 wait ten seconds for the old samples to leave the graph:
 
 ![The profile after the fix](images/fast.png)
@@ -165,7 +165,7 @@ of time. Over 80% is under `split-line`, which copies every word out of its line
 
 ## 7. Clean up
 
-Press **Stop** in icicl, and Ctrl C in its terminal. End the program with:
+Close icicl's window, which also ends the profiling. End the program with:
 
 ```lisp
 (sb-ext:exit :abort t)

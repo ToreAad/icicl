@@ -6,7 +6,7 @@ set positional-arguments
 default:
     @just --list
 
-# Open icicl in the browser, e.g. just run --port 9000
+# Open icicl
 run *args:
     nix run . -- "$@"
 
@@ -26,6 +26,6 @@ lint:
 build:
     nix build
 
-# Run every Nix check (build, tests, a served page, lint)
+# Run every Nix check (build, tests, the window, lint)
 check:
     nix flake check -L

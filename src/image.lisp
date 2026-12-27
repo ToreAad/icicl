@@ -13,8 +13,7 @@
 
 (defvar *samples* '() "Newest first.")
 (defvar *gc-count* 0)
-(defvar *started* (get-universal-time))
-(defvar *ballast* '() "Memory held on purpose, from the page's buttons.")
+(defvar *ballast* '() "Memory held on purpose, from the window's buttons.")
 
 (defun count-gc () (incf *gc-count*))
 
@@ -72,11 +71,6 @@
         ((< bytes (* 10 +mb+)) (format nil "~,1f MB" (/ bytes +mb+)))
         ((< bytes (* 1024 +mb+)) (format nil "~d MB" (round bytes +mb+)))
         (t (format nil "~,1f GB" (/ bytes +mb+ 1024)))))
-
-(defun format-duration (seconds)
-  (cond ((< seconds 60) (format nil "~d s" seconds))
-        ((< seconds 3600) (format nil "~d min" (floor seconds 60)))
-        (t (format nil "~d h ~d min" (floor seconds 3600) (mod (floor seconds 60) 60)))))
 
 (defun format-clock (time)
   (multiple-value-bind (second minute hour) (decode-universal-time time)

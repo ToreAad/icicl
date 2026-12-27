@@ -2,110 +2,79 @@
 
 ;;;; Starting and stopping.
 
-(defparameter *port* 8420)
+(defun run-sampler ()
+  "Once a second, note how icicl itself is doing."
+  (loop for second from 0
+        do (take-sample)
+           (when *image-open*
+             ;; This walks the heap, which is too slow for a frame.
+             (when (or (null *heap-types*) (zerop (mod second 10)))
+               (setf *heap-types* (heap-by-type 12)))
+             (wake))
+           (sleep 1)))
 
-(defun directory-setting (variable default)
-  (uiop:ensure-directory-pathname (or (uiop:getenvp variable) default)))
+(defun show-window ()
+  "Open the window, and return when it has been closed. Profiling ends with it."
+  (pushnew 'count-gc sb-ext:*after-gc-hooks*)
+  (ui:reset-ui)
+  (use-style *dark-style*)
+  (setf *open* t)
+  (let ((sampler (bt:make-thread 'run-sampler :name "icicl sampler")))
+    (unwind-protect
+         ;; IDLE: draw only when something happens, or WAKE says so.
+         (rl:run 'frame :title "icicl" :width 1280 :height 860 :idle t)
+      (setf *open* nil)
+      (stop-profile)
+      (bt:destroy-thread sampler))))
 
-(defun local-request-p (headers)
-  "True if the request names this machine and comes from a page of our own.
-The listener can run anything, and browsers let every site open websockets to
-localhost; so check Origin, and Host against DNS rebinding."
-  (let ((host (gethash "host" headers))
-        (origin (gethash "origin" headers)))
-    (and (stringp host)
-         (member (subseq host 0 (position #\: host)) '("localhost" "127.0.0.1")
-                 :test #'string-equal)
-         (or (null origin)
-             (string-equal origin (format nil "http://~a" host))))))
-
-(defun guard (app)
-  "Middleware that serves local requests only. A websocket must name its origin."
-  (lambda (env)
-    (let ((headers (getf env :headers)))
-      (if (and (local-request-p headers)
-               (or (string/= (getf env :path-info) "/clog") (gethash "origin" headers)))
-          (funcall app env)
-          '(403 (:content-type "text/plain") ("Only pages served by this image may connect."))))))
-
-(defun stamp-files (html)
-  "Give scripts and styles in HTML addresses of their own for this run. Files in
-the Nix store are dated 1970, so browsers would keep those of an older icicl."
-  (ppcre:regex-replace-all "(href|src)=\"(/[^\"]+\\.(?:css|js))\"" html
-                           (format nil "\\1=\"\\2?~d\"" *started*)))
-
-(defun stamp-look (url html)
-  "Put the current theme and accent in the boot page, so nothing flashes."
-  (declare (ignore url))
-  (let* ((html (stamp-files html)) (mark (search "data-theme=\"\"" html)))
-    (if mark
-        (format nil "~adata-theme=\"~@[~a~]\"~@[ style=\"--accent:~a\"~]~a"
-                (subseq html 0 mark) *theme* *accent*
-                (subseq html (+ mark (length "data-theme=\"\""))))
-        html)))
-
-(defun start (&key (port *port*) browser)
-  "Serve the page on localhost:PORT. Does nothing if it is already served."
-  (unless (clog:is-running-p)
-    (let ((assets (directory-setting "ICICL_ASSETS" "assets/")))
-      (setf *port* port
-            clog-connection:*break-on-error* nil)
-      (pushnew 'count-gc sb-ext:*after-gc-hooks*)
-      (clog-connection::add-plugin-path "^/js/jquery" assets)
-      (clog-connection::add-plugin-path "^/fonts/" assets)
-      (take-sample)
-      (clog:initialize 'open-session
-                       :host "127.0.0.1" :port port
-                       :lack-middleware-list (list #'guard)
-                       :boot-function 'stamp-look
-                       :static-root (directory-setting
-                                     "ICICL_STATIC"
-                                     (asdf:system-relative-pathname :icicl "static/")))
-      (loop for (nil path) in (rest *views*)
-            do (clog:set-on-new-window 'open-session :path path))
-      (setf *sampler* (bt:make-thread 'run-sampler :name "icicl sampler"))))
-  (let ((url (format nil "http://localhost:~d" *port*)))
-    (when browser (ignore-errors (clog:open-browser :url url)))
-    url))
-
-(defun say-goodbye ()
-  "Tell open windows that the image is going, so they do not look alive."
-  (dolist (session (live-sessions))
-    (ignore-errors (clog:close-connection (clog:window (session-body session)))))
-  (sleep 0.2))
+(defun start ()
+  "Open the window from a REPL, on a thread of its own, unless it is open."
+  (unless *open*
+    (bt:make-thread 'show-window :name "icicl window"))
+  t)
 
 (defun stop ()
-  (say-goodbye)
-  (when (and *sampler* (bt:thread-alive-p *sampler*))
-    (bt:destroy-thread *sampler*))
-  (setf *sampler* nil *sessions* '())
-  (clog:shutdown))
+  "Close the window."
+  (when *open* (rl:call-in-window #'rl:close-window))
+  t)
 
-(defparameter *usage* "Usage: icicl [--port N] [--no-browser] [--version]")
+(defun report-failure (condition)
+  "Let the next frame show CONDITION, which this one met, and go on."
+  (let ((restart (find-restart 'rl:skip-frame condition)))
+    (when restart
+      (setf *failure* (princ-to-string condition))
+      (rl:request-frame 2)
+      (invoke-restart restart))))
+
+(defvar *interrupted* nil "True after the first Ctrl C.")
+
+(defun handle-interrupt (signal info context)
+  "Have the window closed after a Ctrl C, and exit at once after a second.
+SBCL's own handler unwinds the stack, here out of SDL while it waits for events.
+On Wayland that leaves the connection to the screen locked, and closing the
+window then waits for ever."
+  (declare (ignore signal info context))
+  (if (shiftf *interrupted* t)
+      (sb-ext:exit :code 130 :abort t)
+      ;; Another thread, since this one may be holding a lock that STOP needs.
+      (bt:make-thread #'stop :name "icicl stopper")))
+
+(defparameter *usage* "Usage: icicl [--version]")
 
 (defun main (&optional (arguments (uiop:command-line-arguments)))
   "The executable's entry point. Returns an exit code."
-  (let ((browser t))
-    (loop while arguments
-          for argument = (pop arguments)
-          do (cond ((equal argument "--version")
-                    (format t "icicl ~a~%"
-                            (asdf:component-version (asdf:find-system :icicl)))
-                    (return-from main 0))
-                   ((equal argument "--no-browser") (setf browser nil))
-                   ((and (equal argument "--port") arguments
-                         (ignore-errors (setf *port* (parse-integer (pop arguments))))))
-                   (t (format *error-output* "~a~%" *usage*)
-                      (return-from main 2))))
-    ;; The wrapper's library path is for this image, not for the browser.
-    (sb-posix:unsetenv "LD_LIBRARY_PATH")
-    (setf *started* (get-universal-time) *samples* '() *gc-count* 0)
-    (handler-case
-        (progn
-          (format t "icicl is at ~a (Ctrl C stops it)~%" (start :browser browser))
-          (finish-output)
-          (loop (sleep 3600)))
-      (sb-sys:interactive-interrupt () (say-goodbye) 0)
-      (error (condition)
-        (format *error-output* "icicl could not start: ~a~%" condition)
-        1))))
+  (cond ((equal arguments '("--version"))
+         (format t "icicl ~a~%" (asdf:component-version (asdf:find-system :icicl)))
+         0)
+        (arguments
+         (format *error-output* "~a~%" *usage*)
+         2)
+        (t (setf *samples* '() *gc-count* 0 *interrupted* nil)
+           (sb-sys:enable-interrupt sb-unix:sigint #'handle-interrupt)
+           (handler-case
+               (handler-bind ((error #'report-failure))
+                 (show-window)
+                 0)
+             (error (condition)
+               (format *error-output* "icicl could not start: ~a~%" condition)
+               1)))))

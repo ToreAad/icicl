@@ -18,7 +18,7 @@ running.
 ## Quick start
 
 You need [Nix](https://nixos.org/download/) with
-[flakes enabled](https://wiki.nixos.org/wiki/Flakes), on Linux.
+[flakes enabled](https://wiki.nixos.org/wiki/Flakes), on Linux with a desktop.
 
 1. In the program you want to profile, start a server for icicl to connect to:
 
@@ -26,7 +26,7 @@ You need [Nix](https://nixos.org/download/) with
    (slynk:create-server :port 4005 :dont-close t)    ; or swank:create-server
    ```
 
-2. Start icicl. It opens <http://localhost:8420> in your browser.
+2. Start icicl. It opens a window.
 
    ```shell
    nix run github:ToreAad/icicl
@@ -53,9 +53,10 @@ problem, which you find and fix in about ten minutes.
 - icicl uses internals of SBCL's profiler, so a much older or newer SBCL may not
   work.
 
-icicl can run any code as you, in itself and in the programs it connects to. It
-only accepts connections from your own machine;
-[keep it that way](docs/guide.md#security).
+A Slynk server lets whoever connects run any code as you. Keep it
+[on your own machine](docs/guide.md#security).
+
+The window is drawn by [raclette](https://github.com/ToreAad/raclette).
 
 ## License
 

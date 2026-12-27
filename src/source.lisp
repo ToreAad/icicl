@@ -113,7 +113,7 @@ built by Nix may record a directory that is not there at run time."
 
 ;;; Source text
 
-(defvar *files* (make-hash-table :test #'equal)
+(defvar *files* (make-hash-table :test #'equal :synchronized t)
   "Pathname -> (write date, text, vector of the (start . end) of its forms).")
 
 (defun skip-blanks (text position)
@@ -178,7 +178,7 @@ pathname, and the package there; or NIL."
                     pathname
                     (package-at text start))))))))
 
-;;; Highlighting
+;;; Listings: source text in colors
 
 (defun constituentp (char)
   (not (find char '(#\Space #\Tab #\Newline #\Return #\( #\) #\" #\; #\' #\` #\,))))
@@ -226,40 +226,36 @@ pathname, and the package there; or NIL."
           (and other (find-symbol (string-left-trim ":" (subseq string colon)) other)))
         (find-symbol string package))))
 
-(defun highlight (text package link)
-  "TEXT as nodes. LINK makes the node of a symbol that has a definition."
-  (let ((links 0))
+(defstruct listing
+  title text
+  (lines #()))      ; a vector of lists of (string ink symbol), see TOKEN-LINES
+
+(defparameter *token-inks*
+  '((:comment . :text-dim) (:string . :good) (:keyword . :warning) (:number . :bad))
+  "Colors of raclette's style for the classes of TOKENIZE.")
+
+(defun token-piece (class string package)
+  "The color of a token, and the symbol to show when it is clicked, if any."
+  (let ((symbol (and (eq class :symbol) (resolve-token string package))))
+    (cond ((and symbol (eq (symbol-package symbol) (find-package :cl))) :accent-hot)
+          ((and symbol (symbol-package symbol) (symbol-kinds symbol)) (values :text symbol))
+          (t (or (cdr (assoc class *token-inks*)) :text)))))
+
+(defun token-lines (text package)
+  "The lines of TEXT, a vector. Each is a list of (string ink symbol)."
+  (let ((lines '()) (line '()))
     (loop for (class . string) in (tokenize text)
-          for symbol = (and (eq class :symbol) (resolve-token string package))
-          collect (cond ((and symbol (eq (symbol-package symbol) (find-package :cl)))
-                         `(:span :class "tok-cl" ,string))
-                        ((and symbol (symbol-package symbol) (< links 250) (symbol-kinds symbol))
-                         (incf links)
-                         (funcall link symbol string))
-                        ((member class '(nil :symbol)) string)
-                        (t `(:span :class ,(format nil "tok-~(~a~)" class) ,string))))))
+          do (multiple-value-bind (ink symbol) (token-piece class string package)
+               (loop for start = 0 then (1+ end)
+                     for end = (position #\Newline string :start start)
+                     for part = (subseq string start end)
+                     do (when (plusp (length part)) (push (list part ink symbol) line))
+                        (when end (push (nreverse line) lines) (setf line '()))
+                     while end)))
+    (coerce (nreverse (cons (nreverse line) lines)) 'vector)))
 
-;;; Objects
-
-(defun hash-table-parts (table)
-  (loop for key being the hash-keys of table using (hash-value value)
-        repeat 200
-        collect (cons (print-lisp key) value)))
-
-(defun object-parts (object)
-  "A description of OBJECT and an alist of label -> part."
-  (typecase object
-    (hash-table (values (format nil "A hash table with ~:d entries." (hash-table-count object))
-                        (hash-table-parts object)))
-    (string (values (format nil "A string of length ~:d." (length object)) '()))
-    ((or number character) (values (format nil "A ~(~a~)." (type-of object)) '()))
-    (t (multiple-value-bind (description namedp parts)
-           (ignore-errors (sb-impl::inspected-parts object))
-         (values (string-trim '(#\Newline #\Space) (or description ""))
-                 (loop for part in parts
-                       for index from 0 below 200
-                       collect (if (and namedp (consp part))
-                                   (cons (let ((*print-case* :downcase))
-                                           (princ-to-string (car part)))
-                                         (cdr part))
-                                   (cons (princ-to-string index) part))))))))
+(defun source-listing (text &optional line pathname package)
+  "The values of TOPLEVEL-FORM-TEXT as a LISTING, or NIL."
+  (when text
+    (make-listing :title (format nil "~a, line ~:d" (file-namestring pathname) line)
+                  :text text :lines (token-lines text package))))

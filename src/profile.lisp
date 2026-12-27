@@ -1,6 +1,6 @@
 (in-package :icicl)
 
-;;;; The profile every window shows: batches of samples from the target,
+;;;; The profile that is shown: batches of samples from the target,
 ;;;; merged into trees of calls and ranked by function.
 
 (defstruct (node (:constructor make-node (name &optional (self 0))))
@@ -15,9 +15,8 @@
            :documentation ":connecting :running :stopped or :failed.")
    (message :initform nil :accessor profile-message)
    (batches :initform '() :accessor profile-batches :documentation "Newest first.")
-   (paths :initform (make-hash-table :test #'equal :synchronized t) :reader profile-paths
-          :documentation "Path of names -> number and back, for clicks in the graph.")
-   (sources :initform (make-hash-table :test #'equal) :reader profile-sources)))
+   (sources :initform (make-hash-table :test #'equal :synchronized t) :reader profile-sources
+            :documentation "Name of a function -> its LISTING, NIL or :ASKING.")))
 
 (defvar *profile* nil "The current or latest profile, or NIL.")
 
@@ -56,18 +55,6 @@
   (let ((root (make-node "All threads")))
     (dolist (batch (recent-batches profile seconds) (finish-tree root))
       (merge-tree root (batch-tree batch)))))
-
-(defun path-number (profile path)
-  "A number that stands for PATH as long as PROFILE lives."
-  (let ((paths (profile-paths profile)))
-    (sb-ext:with-locked-hash-table (paths)
-      (or (gethash path paths)
-          (let ((number (hash-table-count paths)))
-            (setf (gethash number paths) path
-                  (gethash path paths) number))))))
-
-(defun numbered-path (profile number)
-  (values (gethash number (profile-paths profile))))
 
 (defun find-path (node path)
   "The node reached from NODE through the names in PATH, or NIL."
@@ -177,7 +164,7 @@ first. A recursive function counts once in a stack."
                  ((getf message :failure)
                   (error "Sampling failed: ~a" (getf message :failure)))
                  (t (add-batch profile message)
-                    (broadcast 'show-profile)))))
+                    (wake)))))
 
 (defun run-profile (profile)
   (let ((target (profile-target profile)) (feed (open-feed)))
@@ -196,7 +183,7 @@ first. A recursive function counts once in a stack."
       (error (condition)
         (setf (profile-message profile) (princ-to-string condition)
               (profile-status profile) :failed)))
-    (broadcast 'show-profile)))
+    (wake)))
 
 (defun stop-profile ()
   (when (and *profile* (member (profile-status *profile*) '(:connecting :running)))
@@ -218,12 +205,24 @@ first. A recursive function counts once in a stack."
 
 (defun frame-source (profile name)
   "Source text, line, pathname and package of the frame NAME; or NIL."
-  (let* ((sources (profile-sources profile))
-         (found (gethash name sources)))
-    (unless found
-      (setf found (list (ignore-errors
-                         (ask (profile-target profile) (format nil "(icicl-agent:where ~s)" name))))
-            (gethash name sources) found))
-    (destructuring-bind (&optional file index) (first found)
-      (when (and file index)
-        (toplevel-form-text file index)))))
+  (destructuring-bind (&optional file index)
+      (ignore-errors
+       (ask (profile-target profile) (format nil "(icicl-agent:where ~s)" name)))
+    (when (and file index)
+      (toplevel-form-text file index))))
+
+(defun frame-listing (profile name)
+  "The source of the frame NAME, NIL if it is not known, or :ASKING. The target may
+take seconds to answer, so it is asked on another thread."
+  (let ((sources (profile-sources profile)))
+    (multiple-value-bind (listing found) (gethash name sources)
+      (cond (found listing)
+            (t (setf (gethash name sources) :asking)
+               (bt:make-thread
+                (lambda ()
+                  (setf (gethash name sources)
+                        (ignore-errors
+                         (multiple-value-call #'source-listing (frame-source profile name))))
+                  (wake))
+                :name "icicl source")
+               :asking)))))

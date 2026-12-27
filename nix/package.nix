@@ -1,10 +1,11 @@
 # The icicl executable, built with SBCL from nixpkgs (no Quicklisp or Qlot).
-{ lib, stdenv, callPackage, makeWrapper, sbcl, sqlite, openssl, libffi, spectacl-src }:
+# RACLETTE is the Lisp library, and SDL the path of SDL3, which it opens.
+{ lib, stdenv, callPackage, makeWrapper, sbcl, raclette, sdl, spectacl-src }:
 let
   extraLisp = callPackage ./lisp-packages.nix { inherit sbcl spectacl-src; };
-  assets = callPackage ./assets.nix { };
+  glFallback = callPackage ./gl-fallback.nix { };
   lisp = sbcl.withPackages (ps:
-    [ ps.clog ] ++ lib.filter lib.isDerivation (lib.attrValues extraLisp));
+    [ raclette ps.cl-ppcre ] ++ lib.filter lib.isDerivation (lib.attrValues extraLisp));
 in
 stdenv.mkDerivation {
   pname = "icicl";
@@ -12,13 +13,13 @@ stdenv.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ../icicl.asd ../build.lisp ../src ../static ];
+    fileset = lib.fileset.unions [ ../icicl.asd ../build.lisp ../src ];
   };
 
   nativeBuildInputs = [ lisp makeWrapper ];
   dontStrip = true; # stripping breaks the embedded SBCL core
 
-  # Compile where the source is installed, so the page can show its own source.
+  # Compile where the source is installed, so the window Symbols can show it.
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
@@ -29,20 +30,19 @@ stdenv.mkDerivation {
     runHook postBuild
   '';
 
-  # The saved core reopens libsqlite3, libssl, libcrypto and libffi by soname
-  # when it starts, so they must be on LD_LIBRARY_PATH at run time.
+  # raclette opens SDL3 with the window, from RACLETTE_SDL3. Outside NixOS the
+  # wrapper points EGL at Mesa: see gl-fallback.nix.
   installPhase = ''
     runHook preInstall
     install -Dm755 icicl $out/libexec/icicl
     makeWrapper $out/libexec/icicl $out/bin/icicl \
-      --prefix LD_LIBRARY_PATH : ${lib.makeLibraryPath [ sqlite openssl libffi ]} \
-      --set-default ICICL_STATIC $out/share/icicl/static \
-      --set-default ICICL_ASSETS ${assets}
+      --set-default RACLETTE_SDL3 ${sdl} \
+      ${lib.optionalString (glFallback != "") "--run ${lib.escapeShellArg glFallback}"}
     runHook postInstall
   '';
 
   meta = {
-    description = "A live profiler for running SBCL images, built with CLOG";
+    description = "A live profiler for running SBCL images, built with raclette";
     mainProgram = "icicl";
     license = lib.licenses.mit;
     platforms = sbcl.meta.platforms;

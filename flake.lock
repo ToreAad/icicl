@@ -36,10 +36,37 @@
         "type": "github"
       }
     },
+    "raclette": {
+      "inputs": {
+        "clint": [
+          "clint"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ],
+        "spectacl": [
+          "spectacl"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798411356,
+        "narHash": "sha256-mZ/wg8LgUTdI8gSHkffzlLX+w7TUtGZkc36+vbs+FSY=",
+        "owner": "ToreAad",
+        "repo": "raclette",
+        "rev": "187a9991a709dc01b52296a2238534b3cdf7e1ce",
+        "type": "github"
+      },
+      "original": {
+        "owner": "ToreAad",
+        "repo": "raclette",
+        "type": "github"
+      }
+    },
     "root": {
       "inputs": {
         "clint": "clint",
         "nixpkgs": "nixpkgs",
+        "raclette": "raclette",
         "spectacl": "spectacl"
       }
     },

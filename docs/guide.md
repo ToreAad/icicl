@@ -6,7 +6,8 @@
 - [Choosing what to measure](#choosing-what-to-measure)
 - [What it does to your program](#what-it-does-to-your-program)
 - [When something goes wrong](#when-something-goes-wrong)
-- [The other pages](#the-other-pages)
+- [The window](#the-window)
+- [The other windows](#the-other-windows)
 - [Security](#security)
 
 If you have not used icicl before, begin with [Getting started](getting-started.md).
@@ -17,19 +18,12 @@ If you have not used icicl before, begin with [Getting started](getting-started.
 nix run github:ToreAad/icicl
 ```
 
-| Option | Meaning |
-| --- | --- |
-| `--port N` | Serve the page on port N. The default is 8420. |
-| `--no-browser` | Do not open a browser. |
-| `--version` | Print the version and exit. |
+This opens a window, so icicl needs a desktop, and a graphics driver with OpenGL 3.3. On other
+systems than NixOS it uses Mesa, which has drivers for Intel and AMD; NVIDIA's own driver needs
+[nixGL](https://github.com/nix-community/nixGL).
 
-Put options after `--`, so that Nix passes them on:
-
-```shell
-nix run github:ToreAad/icicl -- --port 9000 --no-browser
-```
-
-Ctrl C stops icicl, and with it any profiling.
+Closing the window, or Ctrl C in the terminal, stops icicl, and with it any profiling.
+`icicl --version` prints the version.
 
 ## Connecting to your program
 
@@ -80,15 +74,8 @@ if both use the same version of SBCL. To avoid the question, put
 
 ### On another machine
 
-icicl and the program must be on the same machine. Run icicl there, and bring its page to
-you through SSH:
-
-```shell
-ssh -L 8420:localhost:8420 you@server      # then, on the server:
-nix run github:ToreAad/icicl -- --no-browser
-```
-
-Open <http://localhost:8420> on your own machine.
+icicl and the program must be on the same machine, since the samples come over a local
+connection and the source is read from local files. icicl's window opens there too.
 
 ## Reading a profile
 
@@ -96,22 +83,22 @@ A profile is made of samples. Many times a second, SBCL notes the stack of a run
 thread: which function it is in, and who called it. icicl gathers these for a second at a
 time and adds them up.
 
-### The figures at the top
+### The figures under Profile
 
 | Figure | Meaning |
 | --- | --- |
 | Processor use | Percent of one core. More than 100% means several threads are busy at once. |
-| Samples | How many samples the rest of the page is based on. |
+| Samples | How many samples the graph and the functions are based on. |
 | Unsampled | Pause in sampling each second, while the samples are added up. The program runs on, but what it does then is not seen. |
 
-The chart below them covers the last two minutes, whatever range you choose for the
+The chart beside them covers the last two minutes, whatever range you choose for the
 graph. Point at a bar to see its value.
 
 **Look at the number of samples before you trust a percentage.** At 2,000 samples, a
 function shown at 5% really is close to 5%. At 30 samples, it may have been a
 single stack. If your program is mostly idle, choose **1 min** or **5 min** to gather more.
 
-### The graph
+### Calls: the graph
 
 - **Down is deeper.** Under **All threads** is a row of threads, and under each thread
   its functions. A box was called by the box above it.
@@ -125,14 +112,14 @@ Point at a box for its full name and numbers. Click it to zoom in; click a box a
 it, or **All threads**, to zoom out. Names are shown without their package, and boxes too
 narrow for a name have none. The functions SBCL uses to start a thread are left out.
 
-### The table
+### Functions: the table
 
 **Itself** is the share spent in the function's own code: this is where the work happens.
 **With callees** also counts everything it calls: this shows which part of
 your program asked for the work. Click a heading to sort by it. A good way in is to start
 with the largest **Itself**, then follow **Called by** up to code of your own.
 
-The table shows the 18 costliest functions.
+Click a function to see its callers and its source under **Function**.
 
 ### Surprises in Lisp profiles
 
@@ -177,8 +164,8 @@ dropped no frames, though the slowest frames were some milliseconds slower. Slyn
 used only when you press Start and when you click a function for its source, so a
 program that serves Slynk on its main thread is not disturbed in between.
 
-- Closing the browser tab does **not** stop profiling. Press **Stop**, or stop icicl.
-- icicl profiles one program at a time, and all its windows show the same one.
+- Closing icicl stops profiling, as **Stop** does.
+- icicl profiles one program at a time.
 - Do not use `sb-sprof` yourself in the program meanwhile. There is only one
   profiler in each Lisp, and you would disturb each other.
 
@@ -194,32 +181,39 @@ program that serves Slynk on its main thread is not disturbed in between.
 | Few samples, or none | The program is idle. Try **Elapsed time**, or a longer range. |
 | Its source is not known, or not on this machine | The function was typed at a REPL rather than loaded from a file, or the file has been moved. C functions have no source here. |
 | The source shown is not the right function | The file was edited after it was loaded. Load it again. |
-| icicl could not start | Usually, port 8420 is in use, perhaps by another icicl. Choose another with `--port`. |
+| icicl could not start | The rest of the message says why. Usually there is no desktop to open a window on, or no graphics driver: see [Starting icicl](#starting-icicl). |
+| Something went wrong | icicl met an error of its own. **Go on** draws the window again; please report the message. |
 
 If your problem is not here, please
 [open an issue](https://github.com/ToreAad/icicl/issues) with your version of SBCL and the
 message you got.
 
-## The other pages
+## The window
 
-icicl is itself a running Lisp program, and the other pages show icicl, **not** the program
-you profile. (To profile icicl, choose **This image** beside the port.)
+Drag a window inside icicl by its title or tab to dock it elsewhere, and drag the lines between
+them to share the room differently. **View > Dock as at first** puts them back. **View** also
+has a light and a dark look.
+
+Tab goes from one thing to the next, and **Ctrl K** goes to any window, action or definition by
+name. Ctrl Q quits.
+
+## The other windows
+
+icicl is itself a running Lisp program. The other windows, under **View**, show icicl, **not**
+the program you profile. (To profile icicl, choose **icicl itself** beside the port.)
 
 - **This image**: memory, garbage collections and threads.
 - **Symbols**: every package and definition, with documentation, source, callers and
-  machine code.
-- **Listener**: evaluates forms. Enter evaluates, Shift Enter starts a new line, and
-  Ctrl ↑ and Ctrl ↓ recall earlier input. Click a result to inspect it.
-- **Ctrl K** goes to any page, action or definition by name.
+  machine code. Click a name in the source to go to it.
+- **Listener**: evaluates forms. Enter evaluates, and ↑ and ↓ recall earlier input. Click the
+  arrow beside a result to look into it; numbers and strings in it can be changed there.
 
 ## Security
 
-A Slynk or Swank server lets whoever connects run any code as you, and so does icicl's
-listener. Therefore:
+A Slynk or Swank server lets whoever connects run any code as you. Therefore:
 
-- icicl's page is served to your own machine only, on 127.0.0.1, and icicl refuses requests
-  that come from other web sites open in your browser.
 - The samples travel over a local connection, protected by a key made for each profile.
-- Neither icicl nor Slynk asks for a password. Do not put them behind a public proxy or on
-  a network. To reach them from another machine, [use SSH](#on-another-machine).
-- On a machine shared with others, their programs can also connect to these ports.
+- Slynk asks for no password. Do not put it on a network.
+- On a machine shared with others, their programs can also connect to its port.
+
+icicl itself listens for nothing but the samples.

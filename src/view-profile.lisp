@@ -1,117 +1,76 @@
 (in-package :icicl)
 
-;;;; The profile: how busy the target is, its calls as an icicle graph, the
-;;;; functions that cost most, and the source of the one chosen.
+;;;; The profile, in four windows: Profile says what is measured and how busy the
+;;;; target is, Calls is the icicle graph, Functions ranks what costs most, and
+;;;; Function shows the callers and the source of the one chosen.
 
 (defparameter *ranges* '((10 "10 s") (60 "1 min") (300 "5 min")))
 (defparameter *modes* '((:cpu "CPU time") (:alloc "Allocation") (:time "Elapsed time")))
 (defparameter *row-height* 22)
-(defparameter *functions-shown* 18)
 
-(defun view-profile ()
-  (render "view"
-          '(:div :id "profile-controls" :class "controls")
-          '(:p :id "profile-status" :class "profile-status")
-          `(:div :id "profile-body" :class "profile-body"))
-  (render-controls)
-  (show-profile))
-
-;;; Controls
-
-(defun choices (label options chosen choose)
-  "A row of buttons, one of them pressed. OPTIONS are (value text)."
-  `(:div :class "choices" :role "group" :aria-label ,label
-     ,@(loop for (value text) in options
-             collect (let ((value value))
-                       `(:button :aria-pressed ,(if (equal value chosen) "true" "false")
-                                 :on-click ,(lambda () (funcall choose value))
-                                 ,text)))))
-
-(defun chooser (key)
-  (lambda (value)
-    (setf (state key) value)
-    (render-controls)
-    (show-profile)))
+(defvar *target* :remote "What to profile: :REMOTE, the program at *PORT*, or :SELF.")
+(defvar *port* "4005" "What is written in the field for the port.")
+(defvar *mode* :cpu)
+(defvar *range* 10 "How many seconds the graph and the functions are about.")
+(defvar *focus* '() "The path of names that the graph is zoomed to.")
+(defvar *function* nil "The name of the function chosen.")
+(defvar *order* '(1 . :down) "The column that sorts the functions, and which way.")
 
 (defun profiling-p ()
   (and *profile* (member (profile-status *profile*) '(:connecting :running)) t))
 
-(defun render-controls ()
-  (let ((busy (profiling-p)) (remote (not (eq (state :target) :self))))
-    (render "profile-controls"
-            (choices "Image" '((nil "Another image") (:self "This image"))
-                     (state :target) (chooser :target))
-            (when remote
-              `(:label :class "port" "Slynk port"
-                 (:input :id "port" :inputmode "numeric" :value ,(state :port "4005")
-                         :on-input ,(lambda (value) (setf (state :port) value))
-                         :on-keys ,(list (cons "enter" #'begin-profile)))))
-            (choices "Measure" *modes* (state :mode :cpu) (chooser :mode))
-            (if busy
-                `(:button :class "primary" :on-click ,(lambda () (stop-profile) (show-everywhere))
-                          "Stop")
-                `(:button :class "primary" :on-click ,#'begin-profile "Start")))))
+(defun current-tree ()
+  (cached (:tree *profile* (profile-batches *profile*) *range*)
+    (profile-tree *profile* *range*)))
+
+(defun choose-function (name) (setf *function* name))
+
+;;; What to measure
+
+(defun chosen-target ()
+  "A port number, :SELF, or NIL if what is written is not a port."
+  (if (eq *target* :self)
+      :self
+      (let ((port (ignore-errors (parse-integer *port*))))
+        (and port (< 0 port 65536) port))))
 
 (defun begin-profile ()
-  (let ((target (if (eq (state :target) :self)
-                    :self
-                    (ignore-errors (parse-integer (state :port "4005"))))))
-    (cond ((or (eq target :self) (and target (< 0 target 65536)))
-           (setf (state :focus) '() (state :function) nil)
-           (start-profile target (state :mode :cpu))
-           (show-everywhere))
-          (t (show-toast "A port is a number from 1 to 65535." :error)))))
+  (let ((target (chosen-target)))
+    (when target
+      (setf *focus* '() *function* nil)
+      (start-profile target *mode*))))
 
-(defun show-everywhere ()
-  (broadcast 'show-profile))
+(defun target-controls ()
+  (ui:radio-button "Another program" *target* :remote)
+  (ui:same-line)
+  (ui:radio-button "icicl itself" *target* :self)
+  (ui:same-line :gap 24)
+  (ui:with-disabled ((eq *target* :self))
+    (ui:text-field "Slynk port" *port* :width 70)
+    (when (ui:item-entered-p) (begin-profile)))
+  (ui:same-line :gap 24)
+  (ui:combo nil *mode* (mapcar #'first *modes*) :width 130
+            :key (lambda (mode) (second (assoc mode *modes*)))))
 
-;;; What is drawn again when a batch arrives
+(defun profile-controls ()
+  (ui:with-disabled ((profiling-p)) (target-controls))
+  (ui:same-line :gap 24)
+  (if (profiling-p)
+      (when (ui:button "Stop" :primary t :width 90) (stop-profile))
+      (ui:with-disabled ((null (chosen-target)))
+        (when (ui:button "Start" :primary t :width 90) (begin-profile)))))
 
-(defun show-profile ()
-  (when (eq (state :view) :profile)
-    (unless (eq (state :shown-busy :unknown) (profiling-p))
-      (setf (state :shown-busy) (profiling-p))
-      (render-controls))
-    (render "profile-status" (status-line *profile*))
-    (cond ((null *profile*) (render "profile-body" (introduction)))
-          ((profile-batches *profile*) (render-profile *profile*))
-          (t (render "profile-body")))))
-
-(defun status-line (profile)
-  (when profile
-    (let ((name (target-name (profile-target profile))))
-      (ecase (profile-status profile)
-        (:connecting "Connecting and loading the profiler there.")
-        (:running (format nil "Sampling ~a." name))
-        (:stopped (format nil "Stopped. These are the last samples from ~a." name))
-        (:failed `(:span :class "bad" ,(profile-message profile)))))))
-
-(defun introduction ()
-  '(:div :class "introduction"
-    (:h1 "See where a running Lisp program spends its time.")
-    (:p "Enter the port of its Slynk server and press Start. icicl loads a sampling "
-        "profiler into that image over the connection; the program needs no changes and "
-        "keeps running. Sampling ends when you stop it or close icicl.")))
-
-(defun render-profile (profile)
-  (let* ((range (state :range 10))
-         (root (profile-tree profile range))
-         (batches (recent-batches profile range)))
-    (render "profile-body"
-            '(:dl :id "profile-readings" :class "readings")
-            `(:section (:h2 ,(load-title profile) (:small ,(load-unit profile)))
-                       (:div :id "load-chart"))
-            '(:section (:header :id "graph-header" :class "graph-header")
-              (:div :id "graph" :class "graph"))
-            '(:div :class "profile-tables"
-              (:section (:h2 "Costliest functions") (:div :id "functions"))
-              (:section :id "function" :class "function")))
-    (render "profile-readings" (profile-readings profile batches))
-    (render "load-chart" (load-chart profile))
-    (render "graph-header" (graph-header))
-    (render "graph" (graph profile root))
-    (render "functions" (function-table root))
-    (render "function" (function-detail profile root))))
+(defun show-status ()
+  (cond ((not (or (profiling-p) (chosen-target)))
+         (ui:colored-text :bad "A port is a number from 1 to 65535."))
+        ((null *profile*) (ui:dim-text "Nothing is being profiled."))
+        (t (let ((name (target-name (profile-target *profile*))))
+             (ecase (profile-status *profile*)
+               (:connecting (ui:text "Connecting and loading the profiler there."))
+               (:running (ui:text "Sampling ~a." name))
+               (:stopped (ui:text "Stopped. These are the last samples from ~a." name))
+               (:failed (ui:with-style (:text (ui:style :bad))
+                          (ui:wrapped-text "~a" (profile-message *profile*)))))))))
 
 (defun load-title (profile)
   (ecase (profile-mode profile)
@@ -129,25 +88,35 @@
       (format nil "~:d/s" (round load))))
 
 (defun profile-readings (profile batches)
-  (list (reading (load-title profile) (load-text profile (average (mapcar #'batch-load batches)))
-                 "average in the range")
-        (reading "Samples" (format-count (reduce #'+ batches :key #'batch-count))
+  (let ((load (average (mapcar #'batch-load batches)))
+        (samples (reduce #'+ batches :key #'batch-count))
+        (pause (round (average (mapcar #'batch-pause batches)))))
+    (readings
+     (list (list (load-title profile) (load-text profile load) "average in the range")
+           (list "Samples" (format-count samples)
                  (format nil "from ~d second~:p" (length batches)))
-        (reading "Unsampled" (format nil "~d ms" (round (average (mapcar #'batch-pause batches))))
-                 "a second, to summarize")))
+           (list "Unsampled" (format nil "~d ms" pause) "a second, to summarize")))))
 
 (defun load-chart (profile)
   (time-chart (reverse (recent-batches profile +window+)) #'batch-load
-              :kind :bar :label (format nil "~a, last two minutes" (load-title profile))
-              :tip (lambda (batch)
-                     (format nil "~a~%~:d samples" (load-text profile (batch-load batch))
-                             (batch-count batch)))))
+              (lambda (batch)
+                (format nil "~a~%~:d samples" (load-text profile (batch-load batch))
+                        (batch-count batch)))
+              :height (max 80 (ui:available-height))))
+
+(defun profile-window ()
+  (ui:window ("Profile")
+    (profile-controls)
+    (show-status)
+    (when (and *profile* (profile-batches *profile*))
+      (ui:spacing)
+      (ui:group () (profile-readings *profile* (recent-batches *profile* *range*)))
+      (ui:same-line :at 600)
+      (ui:group ()
+        (ui:dim-text "~a" (load-unit *profile*))
+        (load-chart *profile*)))))
 
 ;;; The icicle graph
-
-(defun graph-header ()
-  `((:h2 "Calls" (:small "Callers above, callees below. The stronger the color, the more a function does itself."))
-    ,(choices "Range" *ranges* (state :range 10) (chooser :range))))
 
 (defstruct (cell (:constructor make-cell)) frame path depth left width)
 
@@ -177,112 +146,152 @@ those before the program starts."
             collect (make-cell :frame (find-path root part) :path part :depth (incf depth)
                                :left 0 :width 100))))
 
-(defun graph (profile root)
-  (let* ((path (state :focus '()))
-         (focus (or (find-path root path) (progn (setf path '()) root)))
-         (above (ancestor-cells root path))
-         (cells (append above
-                        (graph-cells focus path (length above) 0
-                                     (/ 100 (max 1 (node-total focus))))))
-         (rows (1+ (reduce #'max cells :key #'cell-depth :initial-value 0))))
-    `(:div :class "cells" :style ,(format nil "height:~dpx" (* rows *row-height*))
-       :on-pick ,(lambda (number) (pick-cell profile (parse-integer number)))
-       ,@(loop for cell in cells collect (cell-html profile cell (node-total root))))))
+(defun all-cells (root path)
+  "Cells for the graph below ROOT, zoomed to PATH if it is there."
+  (let* ((focus (or (find-path root path) (progn (setf path '()) root)))
+         (above (ancestor-cells root path)))
+    (append above
+            (graph-cells focus path (length above) 0 (/ 100 (max 1 (node-total focus)))))))
 
-(defun pick-cell (profile number)
-  (let ((path (numbered-path profile number)))
-    (setf (state :focus) path
-          (state :function) (and (rest path) (first (last path))))
-    (show-profile)))
-
-(defun heat (node)
-  "0 to 3: how much of NODE's time is its own."
-  (let ((share (/ (node-self node) (max 1 (node-total node)))))
-    (cond ((> share 0.6) 3) ((> share 0.25) 2) ((> share 0.05) 1) (t 0))))
-
-(defun cell-class (cell)
-  (let* ((node (cell-frame cell)) (name (node-name node)))
-    (format nil "cell ~a heat-~d~@[ ~a~]~@[ ~a~]"
-            (cond ((null (rest (cell-path cell))) "thread")
-                  ((system-name-p name) "system")
-                  (t "program"))
-            (heat node)
-            (and (equal name (state :function)) "chosen")
-            (and (> (cell-left cell) 50) "left"))))
+(defun pick-cell (cell)
+  "Zoom the graph to CELL, and choose its function."
+  (let ((path (cell-path cell)))
+    (setf *focus* path)
+    (choose-function (and (rest path) (first (last path))))))
 
 (defun share-text (part whole)
   (format nil "~,1f%" (* 100 (/ part (max 1 whole)))))
 
-(defun cell-html (profile cell whole)
-  (let* ((node (cell-frame cell)) (name (node-name node)))
-    `(:div :class ,(cell-class cell) :data-pick ,(path-number profile (cell-path cell))
-           :style ,(format nil "left:~,3f%;width:~,3f%;top:~dpx" (cell-left cell)
-                           (cell-width cell) (* *row-height* (cell-depth cell)))
-           :data-tip ,(format nil "~a~%~a of all samples, ~a itself" name
-                              (share-text (node-total node) whole)
-                              (share-text (node-self node) whole))
-           ,(when (> (cell-width cell) 2)
-              `(:span ,(short-name name))))))
+(defun cell-color (cell)
+  "Green for the program and gray for the system, stronger the more of its time is
+the function's own."
+  (let ((node (cell-frame cell)))
+    (if (null (rest (cell-path cell)))
+        (ui:ink :header)
+        (rl:mix (ui:ink :child)
+                (ui:ink (if (system-name-p (node-name node)) :text-dim :accent))
+                ;; Never so strong that the name on it is hard to read.
+                (+ 1/4 (* 9/20 (/ (node-self node) (max 1 (node-total node)))))))))
+
+(defun draw-cell (cell x y width over)
+  (let ((height (1- *row-height*)) (name (node-name (cell-frame cell))))
+    (rl:draw-rectangle x y (max 1 (1- width)) height (cell-color cell) :radius 2)
+    (when (or over (equal name *function*))
+      (rl:draw-rectangle x y (max 1 (1- width)) height (ui:ink (if over :text :accent-hot))
+                         :radius 2 :outline 1.5))
+    (when (> width 24)
+      (write-text (fit (short-name name) (- width 10)) (+ x 5)
+                  (+ y (/ (- height (ui:text-height)) 2)) (ui:ink :text)))))
+
+(defun draw-cells (cells)
+  "Draw CELLS in the room there is. Returns the one under the mouse."
+  (let ((rows (1+ (reduce #'max cells :key #'cell-depth :initial-value 0))) (pointed nil))
+    (multiple-value-bind (x y width) (area (ui:available-width) (* rows *row-height*))
+      (loop with hovered = (ui:item-hovered-p)
+            for cell in cells
+            for left = (+ x (* width 1/100 (cell-left cell)))
+            for wide = (* width 1/100 (cell-width cell))
+            for top = (+ y (* *row-height* (cell-depth cell)))
+            for over = (and hovered (mouse-between-p left (+ left wide))
+                            (<= top (rl:mouse-y)) (< (rl:mouse-y) (+ top *row-height*)))
+            do (draw-cell cell left top wide over)
+               (when over (setf pointed cell))))
+    pointed))
+
+(defun cell-tip (cell whole)
+  (let ((node (cell-frame cell)))
+    (ui:tooltip ()
+      (ui:text "~a" (node-name node))
+      (ui:dim-text "~a of all samples, ~a itself" (share-text (node-total node) whole)
+                   (share-text (node-self node) whole)))))
+
+(defun introduction ()
+  (ui:heading "See where a running Lisp program spends its time.")
+  (ui:wrapped-text "Enter the port of its Slynk server above and press Start. icicl loads a sampling profiler into that program over the connection. The program needs no changes and keeps running. Sampling ends when you stop it or close icicl."))
+
+(defun range-choice ()
+  (loop for (seconds text) in *ranges*
+        do (ui:radio-button text *range* seconds)
+           (ui:same-line))
+  (ui:dim-text "Callers above, callees below. The stronger the color, the more a function does itself."))
+
+(defun calls-window ()
+  (ui:window ("Calls")
+    (cond ((null *profile*) (introduction))
+          ((null (profile-batches *profile*)) (ui:dim-text "No samples yet."))
+          (t (range-choice)
+             (ui:child ("graph")
+               (let* ((root (current-tree))
+                      (cell (draw-cells (cached (:cells root *focus*) (all-cells root *focus*)))))
+                 (when cell
+                   (when (ui:item-clicked-p) (pick-cell cell))
+                   (cell-tip cell (node-total root)))))))))
 
 ;;; Functions
 
-(defun function-table (root)
-  (let ((whole (node-total root)) (key (state :sort #'usage-self)))
-    `(:table :on-pick ,(lambda (name)
-                         (setf (state :function) name)
-                         (show-profile))
-      (:thead (:tr (:th "Function")
-                   ,(sort-heading "Itself" #'usage-self key root)
-                   ,(sort-heading "With callees" #'usage-total key root)
-                   (:th)))
-      (:tbody
-       ,@(loop for usage in (rank-functions root key)
-               repeat *functions-shown*
-               unless (zerop (funcall key usage))
-                 collect (function-row usage whole key))))))
+(defun function-order () *order*)
+(defun (setf function-order) (order)
+  "Sort by a column of numbers with the largest first, when it is first clicked.
+The last column, of bars, sorts nothing."
+  (destructuring-bind (column . direction) order
+    (when (< column 3)
+      (setf *order* (cons column (if (and (plusp column) (/= column (car *order*)))
+                                     :down
+                                     direction))))))
 
-(defun sort-heading (text key chosen root)
-  `(:th :class "num" :aria-sort ,(and (eq key chosen) "descending")
-        (:button :on-click ,(lambda ()
-                              (setf (state :sort) key)
-                              (render "functions" (function-table root)))
-                 ,text)))
+(defun sorted-functions (root)
+  (cached (:functions root *order*)
+    (coerce (ui:sort-rows (rank-functions root) *order* #'usage-name #'usage-self #'usage-total)
+            'vector)))
 
-(defun function-row (usage whole key)
+(defun share-bar (part whole)
+  (multiple-value-bind (x y width height) (area (- (ui:available-width) 12) (ui:text-height))
+    (rl:draw-rectangle x (+ y 5) (* width (/ part (max 1 whole))) (- height 10) (ui:ink :accent)
+                       :radius 2)))
+
+(defun function-row (usage whole)
+  "Returns true when it is clicked."
   (let ((name (usage-name usage)))
-    `(:tr :aria-selected ,(and (equal name (state :function)) "true")
-          (:td (:button :class "mono" :data-pick ,name :title ,name ,(short-name name)))
-          (:td :class "num" ,(share-text (usage-self usage) whole))
-          (:td :class "num" ,(share-text (usage-total usage) whole))
-          (:td :class "share"
-               (:i :style ,(format nil "width:~a" (percent (funcall key usage) (max 1 whole))))))))
+    (ui:row (:id name :clickable t :selected (equal name *function*))
+      (ui:cell () (in-mono (ui:text "~a" (short-name name))))
+      (ui:cell () (ui:text "~a" (share-text (usage-self usage) whole)))
+      (ui:cell () (ui:text "~a" (share-text (usage-total usage) whole)))
+      (ui:cell () (share-bar (if (eql 2 (car *order*)) (usage-total usage) (usage-self usage))
+                             whole)))))
 
-(defun function-detail (profile root)
-  (let ((name (state :function)))
-    (if (null name)
-        '((:h2 "Function")
-          (:p :class "empty" "Click a function in the graph or the table to see its callers and source."))
-        `((:h2 :class "mono" ,name)
-          ,(callers-node (callers-in root name))
-          ,(frame-listing profile name)))))
+(defun functions-table (usages whole)
+  "Show USAGES, a vector. Choosing a row chooses its function."
+  (ui:table ("functions" '("Function" ("Itself" :width 70 :align :right)
+                           ("With callees" :width 100 :align :right)
+                           ("" :width 70))
+                         :height :fill :sort (function-order))
+    (ui:do-visible-rows (i (length usages))
+      (let ((usage (aref usages i)))
+        (when (function-row usage whole) (choose-function (usage-name usage)))))))
 
-(defun callers-node (callers)
-  `(:p :class "called-by" :on-pick ,(lambda (name)
-                                     (setf (state :function) name)
-                                     (show-profile))
-      ,(if callers "Called by " "Not called in this range.")
-      ,@(loop for ((name . nil) . more) on callers
-              repeat 6
-              collect `(:button :class "text-button mono" :data-pick ,name ,(short-name name))
-              when more collect " ")))
+(defun functions-window ()
+  (ui:window ("Functions")
+    (when (and *profile* (profile-batches *profile*))
+      (let ((root (current-tree)))
+        (functions-table (sorted-functions root) (node-total root))))))
 
-(defun frame-listing (profile name)
-  (multiple-value-bind (text line pathname package) (frame-source profile name)
-    (if text
-        `(:figure
-          (:figcaption ,(format nil "~a, line ~:d" (file-namestring pathname) line))
-          (:pre :class "code"
-                ,@(highlight text package (lambda (symbol string)
-                                            (declare (ignore symbol))
-                                            string))))
-        '(:p :class "empty" "Its source is not known, or not on this machine."))))
+(defun show-callers (name)
+  (let ((callers (cached (:callers (current-tree) name) (callers-in (current-tree) name))))
+    (if callers
+        (let ((caller (links "Called by" (loop for (caller . nil) in callers
+                                               repeat 6
+                                               collect (cons (short-name caller) caller)))))
+          (when caller (choose-function caller)))
+        (ui:dim-text "Not called in this range."))))
+
+(defun function-window ()
+  (ui:window ("Function")
+    (if (null *function*)
+        (ui:dim-text "Click a function in the graph or the table to see its callers and source.")
+        (let ((listing (frame-listing *profile* *function*)))
+          (in-mono (ui:wrapped-text "~a" *function*))
+          (show-callers *function*)
+          (case listing
+            (:asking (ui:dim-text "Asking the program for its source."))
+            ((nil) (ui:dim-text "Its source is not known, or not on this machine."))
+            (t (show-listing :function listing)))))))
