@@ -24,11 +24,22 @@ To try a change in raclette before it is pushed, point the flake at your copy:
 nix develop --override-input raclette path:$HOME/src/raclette
 ```
 
-`nix flake update raclette` takes the latest one from GitHub.
-
 To add a Lisp library, add it to `:depends-on` in `icicl.asd`. If nixpkgs has it, also add it
 to the lists of packages in `flake.nix` and `nix/package.nix`; if not, define it in
 `nix/lisp-packages.nix`.
+
+## Bringing changes to those who installed it
+
+Whoever upgrades gets the latest commit on `main`, with the versions in its `flake.lock`. So a
+new raclette, or SBCL, reaches them only when the lock is updated here:
+
+```shell
+nix flake update raclette    # or without a name, for everything
+nix flake check -L
+```
+
+Then commit `flake.lock` and push. `icicl --version` prints the `:version` in `icicl.asd`; change
+it, and the one in `nix/package.nix`, when there is something worth telling apart.
 
 ## From a running program to the window
 

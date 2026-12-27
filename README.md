@@ -26,7 +26,8 @@ You need [Nix](https://nixos.org/download/) with
    (slynk:create-server :port 4005 :dont-close t)    ; or swank:create-server
    ```
 
-2. Start icicl. It opens a window.
+2. Start icicl, here without installing it. The first time, Nix downloads and builds
+   what it needs, which can take several minutes. Then a window opens.
 
    ```shell
    nix run github:ToreAad/icicl
@@ -36,6 +37,56 @@ You need [Nix](https://nixos.org/download/) with
 
 No program at hand? [Getting started](docs/getting-started.md) has one with a real
 problem, which you find and fix in about ten minutes.
+
+## Install
+
+```shell
+nix profile add github:ToreAad/icicl
+```
+
+Now `icicl` in a terminal starts it. (Before Nix had `add`, it was called `install`.) It takes
+2.3 GB with all it depends on, less what Nix already has on your machine.
+
+The programs you profile need none of this, only a Slynk or Swank server.
+
+<details>
+<summary>On NixOS, in your system's flake</summary>
+
+Add the input, and pass `inputs` to your modules with `specialArgs = { inherit inputs; };`:
+
+```nix
+inputs.icicl.url = "github:ToreAad/icicl";
+```
+
+Then, in a module:
+
+```nix
+{ inputs, pkgs, ... }: {
+  environment.systemPackages = [
+    inputs.icicl.packages.${pkgs.stdenv.hostPlatform.system}.default
+  ];
+}
+```
+
+</details>
+
+## Upgrade
+
+```shell
+nix profile upgrade --refresh icicl
+```
+
+This installs the latest commit on `main`. Close and start icicl to use it. `--refresh` has Nix
+ask GitHub again, rather than trust what it heard within the last hour.
+
+| To | Run |
+| --- | --- |
+| See which commit you have | `nix profile list` |
+| Go back, if the new one is worse | `nix profile rollback` |
+| Uninstall | `nix profile remove icicl` |
+| Upgrade in a NixOS flake | `nix flake update icicl`, then `sudo nixos-rebuild switch --flake .` |
+
+`nix profile rollback` undoes the latest change to your profile, whichever package it was to.
 
 ## Documentation
 

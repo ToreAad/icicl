@@ -5,9 +5,9 @@
 - [Reading a profile](#reading-a-profile)
 - [Choosing what to measure](#choosing-what-to-measure)
 - [What it does to your program](#what-it-does-to-your-program)
-- [When something goes wrong](#when-something-goes-wrong)
 - [The window](#the-window)
 - [The other windows](#the-other-windows)
+- [When something goes wrong](#when-something-goes-wrong)
 - [Security](#security)
 
 If you have not used icicl before, begin with [Getting started](getting-started.md).
@@ -18,7 +18,10 @@ If you have not used icicl before, begin with [Getting started](getting-started.
 nix run github:ToreAad/icicl
 ```
 
-This opens a window, so icicl needs a desktop, and a graphics driver with OpenGL 3.3. On other
+Or just `icicl`, if you have [installed it](../README.md#install). The README also says how to
+[upgrade](../README.md#upgrade).
+
+icicl opens a window, so it needs a desktop, and a graphics driver with OpenGL 3.3. On other
 systems than NixOS it uses Mesa, which has drivers for Intel and AMD; NVIDIA's own driver needs
 [nixGL](https://github.com/nix-community/nixGL).
 
@@ -169,25 +172,6 @@ program that serves Slynk on its main thread is not disturbed in between.
 - Do not use `sb-sprof` yourself in the program meanwhile. There is only one
   profiler in each Lisp, and you would disturb each other.
 
-## When something goes wrong
-
-| What you see | What to do |
-| --- | --- |
-| Nothing answers on port N | Check the number, and that the program called `create-server` with `:dont-close t`. |
-| The profiler could not load there | The rest of the message says why. In a saved executable, the usual reason is another version of SBCL than icicl's; put `(require :sb-sprof)` in its build. |
-| The profiler was started there, but does not connect back | The program must be on the same machine as icicl, and not in a container or sandbox with a network of its own. |
-| The program has ended or no longer answers | It stopped or crashed. The last samples are still shown. |
-| It never gets past "Connecting", or times out | Slynk may be served by a thread that is busy. icicl can start only when that thread gets round to it. |
-| Few samples, or none | The program is idle. Try **Elapsed time**, or a longer range. |
-| Its source is not known, or not on this machine | The function was typed at a REPL rather than loaded from a file, or the file has been moved. C functions have no source here. |
-| The source shown is not the right function | The file was edited after it was loaded. Load it again. |
-| icicl could not start | The rest of the message says why. Usually there is no desktop to open a window on, or no graphics driver: see [Starting icicl](#starting-icicl). |
-| Something went wrong | icicl met an error of its own. **Go on** draws the window again; please report the message. |
-
-If your problem is not here, please
-[open an issue](https://github.com/ToreAad/icicl/issues) with your version of SBCL and the
-message you got.
-
 ## The window
 
 Drag a window inside icicl by its title or tab to dock it elsewhere, and drag the lines between
@@ -207,6 +191,26 @@ the program you profile. (To profile icicl, choose **icicl itself** beside the p
   machine code. Click a name in the source to go to it.
 - **Listener**: evaluates forms. Enter evaluates, and ↑ and ↓ recall earlier input. Click the
   arrow beside a result to look into it; numbers and strings in it can be changed there.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| Nothing answers on port N | Check the number, and that the program called `create-server` with `:dont-close t`. |
+| The profiler could not load there | The rest of the message says why. In a saved executable, the usual reason is another version of SBCL than icicl's; put `(require :sb-sprof)` in its build. |
+| The profiler was started there, but does not connect back | The program must be on the same machine as icicl, and not in a container or sandbox with a network of its own. |
+| The program has ended or no longer answers | It stopped or crashed. The last samples are still shown. |
+| It never gets past "Connecting", or times out | Slynk may be served by a thread that is busy. icicl can start only when that thread gets round to it. |
+| Slynk prints `close-connection: end of file` in your program | Nothing is wrong. icicl asked something and hung up. |
+| Few samples, or none | The program is idle. Try **Elapsed time**, or a longer range. |
+| Its source is not known, or not on this machine | The function was typed at a REPL rather than loaded from a file, or the file has been moved. Load it from its file. C functions have no source here. |
+| The source shown is not the right function | The file was edited after it was loaded. Load it again. |
+| icicl could not start | The rest of the message says why. Usually there is no desktop to open a window on, or no graphics driver: see [Starting icicl](#starting-icicl). |
+| Something went wrong | icicl met an error of its own. **Go on** draws the window again; please report the message. |
+
+If your problem is not here, please
+[open an issue](https://github.com/ToreAad/icicl/issues) with your version of SBCL and the
+message you got.
 
 ## Security
 

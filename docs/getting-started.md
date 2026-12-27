@@ -34,13 +34,13 @@ second it gets through the text:
 (wordcount::rate)
 ```
 
-After five seconds it answers. Your number will differ, but not by much:
+After five seconds it answers. Your number depends on your machine:
 
 ```
-2.8
+3.4
 ```
 
-Not even three rounds a second, for 10,000 words. Let's see what it is doing.
+Three rounds a second, for only 10,000 words. Let's see what it is doing.
 
 The one thing that makes this program ready for icicl is this line at its end:
 
@@ -59,11 +59,14 @@ Leave the program running. In a second terminal, in the same directory:
 nix run .
 ```
 
-A window opens. Enter `4010` as the **Slynk port** and
-press **Start**. After a second or two the first measurements appear, and new ones
-arrive every second:
+A window opens. Enter `4010` as the **Slynk port** and press **Start**. After a few
+seconds the first measurements appear, and new ones arrive every second:
 
 ![The profile of the slow program](images/slow.png)
+
+In the first terminal, Slynk now prints lines such as `slynk:close-connection: end of
+file`. They only say that icicl asked something and hung up. The program is fine, and the
+prompt still works, though it may have scrolled away: press Enter and type on.
 
 ## 3. Read the graph
 
@@ -78,9 +81,10 @@ and who called it. The graph in **Calls** adds up those samples:
   ones below it. Green boxes belong to the program and its libraries, gray boxes to
   SBCL and C.
 
-The table under **Functions** says the same in numbers. `string=*`, which compares two strings,
-takes 59% of the time **itself**. `find` takes 24% itself, but 94% **with callees**,
-that is, including the comparisons it asks for.
+The table under **Functions** says the same in numbers. `string=*`, which compares two
+strings, takes 59% of the time **itself**. `find` takes 24% itself, but 94% **with
+callees**, that is, including the comparisons it asks for. Yours will be a little
+different, and change from second to second.
 
 So this program spends its life comparing strings on behalf of `find`. That is
 SBCL's own function, and surely not at fault. Who keeps calling it?
@@ -88,7 +92,8 @@ SBCL's own function, and surely not at fault. Who keeps calling it?
 ## 4. Follow it to the source
 
 Click `find` in the graph. The graph zooms in, and **Function**, at the lower right,
-shows who called it and its source, if that is known. Click **count-word** after "Called by":
+shows who called it. (Below that is SBCL's own source for `find`, if it is on your
+machine. You can ignore it.) Click **count-word** after "Called by":
 
 ![count-word, with its source](images/count-word.png)
 
@@ -113,7 +118,8 @@ round.
 ## 5. Fix it while it runs
 
 A hash table finds a word without walking past the others. Go back to the first
-terminal, where the program is still running, and paste this at the `*` prompt:
+terminal, where the program is still running, and paste this at the `*` prompt, then
+press Enter:
 
 ```lisp
 (in-package :wordcount)
@@ -151,17 +157,21 @@ that, ask the program again:
 ```
 
 ```
-563.8
+657.8
 ```
 
-From 3 rounds a second to more than 500, and it never stopped.
+From 3 rounds a second to more than 600, and it never stopped.
+
+Click `find-entry` in the table now, and icicl says that its source is not known, because
+you typed it at the prompt. In your own program, change the file and load it again
+(`C-c C-l` in SLY and SLIME). Then icicl finds the source, and you keep the fix.
 
 ## 6. See what allocates
 
 If you wanted to go on, memory would be the next thing to look at. Press **Stop**,
-choose **Allocation**, and press **Start**. Now width means memory allocated instead
-of time. Over 80% is under `split-line`, which copies every word out of its line with
-`subseq`.
+choose **Allocation** in place of **CPU time**, and press **Start**. Now width means
+memory allocated instead of time. Over 80% is under `split-line`, which copies every
+word out of its line with `subseq`.
 
 ## 7. Clean up
 
@@ -173,6 +183,8 @@ Close icicl's window, which also ends the profiling. End the program with:
 
 ## Next
 
+- To keep icicl, [install it](../README.md#install). Then `icicl` starts it from any
+  directory.
 - Your own program needs only a Slynk or Swank server. The
   [user guide](guide.md#connecting-to-your-program) shows how to start one, also if
   you use SLY or SLIME.
