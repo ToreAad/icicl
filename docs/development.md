@@ -76,6 +76,9 @@ Three decisions that are not obvious from the code:
 - **Allocation is charged to the innermost Lisp function**, not to SBCL's allocator, which is
   otherwise at the bottom of every stack.
 
+A saved profile is a list, as text; `archive.lisp` begins with its form. When you change what a
+batch contains, change `*archive-version*` too, so that older files are refused with a reason.
+
 The agent uses internal functions of `sb-sprof` (`extract-traces`,
 `call-with-each-profile-buffer` and others). If a new SBCL breaks icicl, look there first;
 the test `a-slynk-server-can-be-profiled` should fail.
@@ -88,6 +91,8 @@ the test `a-slynk-server-can-be-profiled` should fail.
 | `src/target.lisp` | Talking to that program: installing, asking, receiving. |
 | `src/profile.lisp` | Batches, trees and rankings. |
 | `src/view-profile.lisp` | The windows Profile, Calls, Functions and Function. |
+| `src/archive.lisp` | Profiles in files: writing, reading and checking them. |
+| `src/view-archive.lisp` | The dialogs for saving and opening. |
 | `src/widgets.lisp` | What the windows share: the look, lists, source code, and `wake` and `cached`. |
 | `src/source.lisp` | Finding, reading and coloring source code. |
 | `src/image.lisp`, `src/chart.lisp` | Measurements of icicl itself, and the charts. |

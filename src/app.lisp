@@ -16,6 +16,10 @@
     (ui:menu ("icicl")
       (when (ui:menu-item "Go to anything" :shortcut "Ctrl+K") (setf *palette-asked* t))
       (ui:separator)
+      (when (ui:menu-item "Open a profile..." :shortcut "Ctrl+O") (ask-to-open))
+      (when (ui:menu-item "Save this profile..." :shortcut "Ctrl+S" :enabled (can-save-p))
+        (ask-to-save))
+      (ui:separator)
       (when (ui:menu-item "Quit" :shortcut "Ctrl+Q") (rl:close-window)))
     (ui:menu ("View")
       (ui:menu-toggle "This image" *image-open*)
@@ -26,6 +30,8 @@
       (when (ui:menu-item "Light" :checked (eq ui:*style* *light-style*)) (use-style *light-style*))
       (ui:separator)
       (when (ui:menu-item "Dock as at first") (setf (ui:dock-layout) *layout*))))
+  (when (ui:shortcut-p "Ctrl+O") (ask-to-open))
+  (when (ui:shortcut-p "Ctrl+S") (ask-to-save))
   (when (ui:shortcut-p "Ctrl+Q") (rl:close-window)))
 
 (defun windows ()
@@ -37,6 +43,7 @@
   (image-window)
   (symbols-window)
   (listener-window)
+  (archive-dialogs)
   (palette))
 
 (defun failure-window ()

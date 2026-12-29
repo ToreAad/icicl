@@ -4,6 +4,7 @@
 - [Connecting to your program](#connecting-to-your-program)
 - [Reading a profile](#reading-a-profile)
 - [Choosing what to measure](#choosing-what-to-measure)
+- [Saving and opening profiles](#saving-and-opening-profiles)
 - [What it does to your program](#what-it-does-to-your-program)
 - [The window](#the-window)
 - [The other windows](#the-other-windows)
@@ -26,7 +27,8 @@ systems than NixOS it uses Mesa, which has drivers for Intel and AMD; NVIDIA's o
 [nixGL](https://github.com/nix-community/nixGL).
 
 Closing the window, or Ctrl C in the terminal, stops icicl, and with it any profiling.
-`icicl --version` prints the version.
+`icicl --version` prints the version, and `icicl FILE` opens a
+[saved profile](#saving-and-opening-profiles).
 
 ## Connecting to your program
 
@@ -155,6 +157,26 @@ what you need to find it, but do not read the numbers as sizes.
 **Elapsed time** shows every thread, and most threads in most programs are waiting for
 something. Click the thread you care about to see it alone.
 
+## Saving and opening profiles
+
+**Save...**, or Ctrl S, writes the profile to a file. You can save while icicl is sampling, or
+after **Stop**. The file has the last five minutes at most, which is all that icicl keeps,
+whatever range is chosen. It is suggested to put it in `~/.local/share/icicl`, or below
+`$XDG_DATA_HOME` if that is set.
+
+To open one, do any of these:
+
+- Press **Open...**, or Ctrl O, and choose from those saved there, or write the path of another.
+- Drop the file on the window.
+- Start icicl with it: `icicl FILE`.
+
+The profile that is opened takes the place of the one shown, and ends its sampling; save that
+first if you want to keep it. The program need not be running, nor be on this machine.
+
+**Sources are saved only for functions you have clicked**, since icicl asks the program for one
+when you do. Click those that matter before you save. Remember that their code is then in the
+file, if you give it to others.
+
 ## What it does to your program
 
 The first time, icicl loads two things into your program: `sb-sprof`, SBCL's own profiler,
@@ -204,6 +226,7 @@ the program you profile. (To profile icicl, choose **icicl itself** beside the p
 | Slynk prints `close-connection: end of file` in your program | Nothing is wrong. icicl asked something and hung up. |
 | Few samples, or none | The program is idle. Try **Elapsed time**, or a longer range. |
 | Its source is not known, or not on this machine | The function was typed at a REPL rather than loaded from a file, or the file has been moved. Load it from its file. C functions have no source here. |
+| Its source was not saved with the profile | The profile is from a file, and nobody had clicked that function when it was saved. |
 | The source shown is not the right function | The file was edited after it was loaded. Load it again. |
 | icicl could not start | The rest of the message says why. Usually there is no desktop to open a window on, or no graphics driver: see [Starting icicl](#starting-icicl). |
 | Something went wrong | icicl met an error of its own. **Go on** draws the window again; please report the message. |

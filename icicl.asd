@@ -13,7 +13,9 @@
                (:file "chart")
                (:file "target")       ; talking to the image profiled
                (:file "profile")      ; samples: collecting, merging, ranking
+               (:file "archive")      ; profiles in files
                (:file "view-profile")
+               (:file "view-archive") ; the dialogs for them
                (:file "view-image")
                (:file "view-symbols")
                (:file "view-listener")

@@ -5,7 +5,6 @@
 ;;;; Function shows the callers and the source of the one chosen.
 
 (defparameter *ranges* '((10 "10 s") (60 "1 min") (300 "5 min")))
-(defparameter *modes* '((:cpu "CPU time") (:alloc "Allocation") (:time "Elapsed time")))
 (defparameter *row-height* 22)
 
 (defvar *target* :remote "What to profile: :REMOTE, the program at *PORT*, or :SELF.")
@@ -38,6 +37,7 @@
   (let ((target (chosen-target)))
     (when target
       (setf *focus* '() *function* nil)
+      (forget-job)
       (start-profile target *mode*))))
 
 (defun target-controls ()
@@ -58,7 +58,13 @@
   (if (profiling-p)
       (when (ui:button "Stop" :primary t :width 90) (stop-profile))
       (ui:with-disabled ((null (chosen-target)))
-        (when (ui:button "Start" :primary t :width 90) (begin-profile)))))
+        (when (ui:button "Start" :primary t :width 90) (begin-profile))))
+  (ui:same-line :gap 24)
+  (ui:with-disabled ((not (can-save-p)))
+    (when (ui:button "Save...") (ask-to-save)))
+  (ui:same-line)
+  (ui:with-disabled ((job-working-p))
+    (when (ui:button "Open...") (ask-to-open))))
 
 (defun show-status ()
   (cond ((not (or (profiling-p) (chosen-target)))
@@ -69,6 +75,8 @@
                (:connecting (ui:text "Connecting and loading the profiler there."))
                (:running (ui:text "Sampling ~a." name))
                (:stopped (ui:text "Stopped. These are the last samples from ~a." name))
+               (:opened (ui:text "From a file saved ~a. These are samples from ~a."
+                                 (profile-message *profile*) name))
                (:failed (ui:with-style (:text (ui:style :bad))
                           (ui:wrapped-text "~a" (profile-message *profile*)))))))))
 
@@ -108,6 +116,7 @@
   (ui:window ("Profile")
     (profile-controls)
     (show-status)
+    (show-job)
     (when (and *profile* (profile-batches *profile*))
       (ui:spacing)
       (ui:group () (profile-readings *profile* (recent-batches *profile* *range*)))
@@ -293,5 +302,7 @@ The last column, of bars, sorts nothing."
           (show-callers *function*)
           (case listing
             (:asking (ui:dim-text "Asking the program for its source."))
-            ((nil) (ui:dim-text "Its source is not known, or not on this machine."))
+            ((nil) (ui:dim-text (if (eq :opened (profile-status *profile*))
+                                    "Its source was not saved with the profile."
+                                    "Its source is not known, or not on this machine.")))
             (t (show-listing :function listing)))))))

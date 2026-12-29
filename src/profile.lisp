@@ -12,14 +12,16 @@
   ((target :initarg :target :reader profile-target)
    (mode :initarg :mode :reader profile-mode)
    (status :initform :connecting :accessor profile-status
-           :documentation ":connecting :running :stopped or :failed.")
-   (message :initform nil :accessor profile-message)
+           :documentation ":connecting :running :stopped :failed, or :opened from a file.")
+   (message :initform nil :accessor profile-message
+            :documentation "Why it failed, or when the file that was opened was saved.")
    (batches :initform '() :accessor profile-batches :documentation "Newest first.")
    (sources :initform (make-hash-table :test #'equal :synchronized t) :reader profile-sources
             :documentation "Name of a function -> its LISTING, NIL or :ASKING.")))
 
 (defvar *profile* nil "The current or latest profile, or NIL.")
 
+(defparameter *modes* '((:cpu "CPU time") (:alloc "Allocation") (:time "Elapsed time")))
 (defparameter *sample-interval* 1/200 "Seconds between samples.")
 (defparameter *batches-kept* 300)
 

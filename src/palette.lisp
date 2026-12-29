@@ -56,6 +56,8 @@
                (lambda () (setf *symbols-open* t) (ui:focus-window "Symbols")))
          (list "Listener" "Window"
                (lambda () (setf *listener-open* t) (ui:focus-window "Listener")))
+         (list "Open a profile" "Action" #'ask-to-open)
+         (list "Save this profile" "Action" #'ask-to-save)
          (list "Switch light/dark" "Action" #'switch-style)
          (list "Collect garbage" "Action" (lambda () (sb-ext:gc :full t))))))
 

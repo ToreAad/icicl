@@ -12,6 +12,7 @@ running.
 - **Processor time, allocation or elapsed time.**
 - **From a function to its source:** click one to zoom in and see its callers and
   its definition.
+- **Save a profile** and open it later, or on another machine.
 - **Fix it while it runs:** redefine a function in your REPL, and the graph shows
   the difference within seconds.
 

@@ -59,18 +59,22 @@ window then waits for ever."
       ;; Another thread, since this one may be holding a lock that STOP needs.
       (bt:make-thread #'stop :name "icicl stopper")))
 
-(defparameter *usage* "Usage: icicl [--version]")
+(defparameter *usage* "Usage: icicl [--version | FILE]")
 
 (defun main (&optional (arguments (uiop:command-line-arguments)))
-  "The executable's entry point. Returns an exit code."
+  "The executable's entry point. ARGUMENTS may name a saved profile to open.
+Returns an exit code."
   (cond ((equal arguments '("--version"))
          (format t "icicl ~a~%" (asdf:component-version (asdf:find-system :icicl)))
          0)
-        (arguments
+        ((or (rest arguments)
+             (and arguments (or (uiop:string-prefix-p "-" (first arguments))
+                                (null (written-path (first arguments))))))
          (format *error-output* "~a~%" *usage*)
          2)
         (t (setf *samples* '() *gc-count* 0 *interrupted* nil)
            (sb-sys:enable-interrupt sb-unix:sigint #'handle-interrupt)
+           (when arguments (begin-opening (written-path (first arguments))))
            (handler-case
                (handler-bind ((error #'report-failure))
                  (show-window)

@@ -147,10 +147,89 @@
                                                           ("game::move" 10))))))
     profile))
 
+(defun call-with-directory (function)
+  "Call FUNCTION with a new directory, where icicl will also save by itself."
+  (let ((directory (uiop:ensure-directory-pathname
+                    (sb-posix:mkdtemp (uiop:native-namestring
+                                       (merge-pathnames "icicl-XXXXXX" (uiop:temporary-directory))))))
+        (before (uiop:getenv "XDG_DATA_HOME")))
+    (unwind-protect
+         (progn (setf (uiop:getenv "XDG_DATA_HOME") (uiop:native-namestring directory))
+                (funcall function directory))
+      (if before
+          (setf (uiop:getenv "XDG_DATA_HOME") before)
+          (sb-posix:unsetenv "XDG_DATA_HOME"))
+      (uiop:delete-directory-tree directory :validate t))))
+
+(defmacro with-directory ((directory) &body body)
+  `(call-with-directory (lambda (,directory) (declare (ignorable ,directory)) ,@body)))
+
+(defun write-text-file (path text)
+  (with-open-file (out path :direction :output :if-exists :supersede :external-format :utf-8)
+    (write-string text out))
+  path)
+
+(defun failure-of (function)
+  "What the error says that FUNCTION ends with, or NIL."
+  (handler-case (progn (funcall function) nil)
+    (error (condition) (princ-to-string condition))))
+
+(test a-saved-profile-is-the-same-when-opened
+  (with-directory (directory)
+    (let ((profile (made-up-profile)) (path (merge-pathnames "new/a.icicl" directory))
+          (text (format nil "(defun draw ()~%  \"blåbær \\\" ~~a\")")))
+      (icicl::add-batch profile (list :mode :cpu :elapsed 1001 :count 1 :pause 6
+                                      :tree (list "all" 0 (list (coerce "a \"b\" λ" 'simple-string) 1))))
+      (setf (icicl::target-name (icicl::profile-target profile)) "game, SBCL 2, process 3"
+            (gethash "game::draw" (icicl::profile-sources profile))
+            (icicl::make-listing :title "game.lisp, line 3" :text text)
+            (gethash "game::move" (icicl::profile-sources profile)) :asking)
+      ;; Twice: the second replaces the first.
+      (icicl::save-profile profile path)
+      (icicl::save-profile profile path)
+      (is (= 1 (length (uiop:directory-files (uiop:pathname-directory-pathname path)))))
+      (let ((opened (icicl::open-profile path)))
+        (is (equalp (icicl::profile-batches profile) (icicl::profile-batches opened)))
+        (is (equalp (icicl::profile-tree profile 60) (icicl::profile-tree opened 60)))
+        (is (eq :cpu (icicl::profile-mode opened)))
+        (is (eq :opened (icicl::profile-status opened)))
+        (is (equal "game, SBCL 2, process 3"
+                   (icicl::target-name (icicl::profile-target opened))))
+        (is (equal text (icicl::listing-text (icicl::frame-listing opened "game::draw"))))
+        (icicl::frame-listing opened "game::move")
+        (is-true (wait-until (lambda () (null (icicl::frame-listing opened "game::move")))))))))
+
+(test other-files-are-refused
+  (with-directory (directory)
+    (let ((path (merge-pathnames "a.icicl" directory)))
+      (flet ((refusal (text)
+               (write-text-file path text)
+               (or (failure-of (lambda () (icicl::open-profile path))) "")))
+        (is-true (search "not a profile" (refusal "")))
+        (is-true (search "not a profile" (refusal "hello")))
+        (is-true (search "another version" (refusal "(:icicl-profile 2)")))
+        (is-true (search "damaged" (refusal "(:icicl-profile 1 :mode :cpu")))
+        (is-true (search "damaged" (refusal "(:icicl-profile 1 :mode :cpu :saved #.(+ 1 2))")))
+        (is-true (search "damaged" (refusal "(:icicl-profile 1 . 3)")))
+        (dolist (tree '("(\"all\")" "(\"all\" 0 3)" "(\"all\" 0 . 3)" "(all 0)"))
+          (is-true (search "damaged"
+                           (refusal (format nil "(:icicl-profile 1 :mode :cpu :program \"p\" :saved 1 :sources () :batches ((:mode :cpu :elapsed 1 :count 1 :pause 1 :tree ~a)))" tree)))))))
+    (is-true (search "cannot be read"
+                     (failure-of (lambda ()
+                                   (icicl::open-profile (merge-pathnames "none" directory))))))))
+
+(test paths-are-as-people-write-them
+  (is (null (icicl::written-path "")))
+  (is (null (icicl::written-path "/tmp/")))
+  (is (equal "/tmp/a[1].icicl" (uiop:native-namestring (icicl::written-path " /tmp/a[1].icicl "))))
+  (is (uiop:subpathp (icicl::written-path "~/a.icicl") (user-homedir-pathname)))
+  (is (uiop:absolute-pathname-p (icicl::written-path "a.icicl"))))
+
 (defmacro with-interface ((window) &body body)
   "Run BODY with an interface that nobody has used yet."
   `(let ((icicl::*profile* nil) (icicl::*function* nil) (icicl::*focus* '())
-         (icicl::*order* '(1 . :down)) (icicl::*transcript* '()) (icicl::*input* "")
+         (icicl::*job* nil) (icicl::*path* "") (icicl::*saved* #())
+         (icicl::*dialog-asked* nil) (icicl::*order* '(1 . :down)) (icicl::*transcript* '()) (icicl::*input* "")
          (icicl::*image-open* nil) (icicl::*symbols-open* nil) (icicl::*listener-open* nil)
          (ui:*style* icicl::*dark-style*)
          (,window (rl:make-offscreen-window 1280 860)))
@@ -206,3 +285,37 @@
       (is (null (icicl::chosen-target)))
       (icicl::begin-profile)
       (is (null icicl::*profile*)))))
+
+(defun job-done-p () (not (icicl::job-working-p)))
+
+(test a-profile-is-saved-and-opened-in-the-window
+  (with-directory (directory)
+    (with-interface (window)
+      (setf icicl::*profile* (made-up-profile))
+      (icicl::ask-to-save)
+      (draw window)
+      (apply #'draw window (press :return))
+      (is-true (wait-until #'job-done-p))
+      (is (eq :done (icicl::job-state icicl::*job*)))
+      (draw window)
+      (let ((files (icicl::saved-profiles)))
+        (is (= 1 (length files)))
+        (icicl::ask-to-open)
+        (draw window)
+        (is (= 1 (length icicl::*saved*)))
+        (setf icicl::*function* "game::draw")
+        (write-in window (uiop:native-namestring (first files)))
+        (is-true (wait-until #'job-done-p))
+        (draw window)
+        (is (eq :opened (icicl::profile-status icicl::*profile*)))
+        (is (null icicl::*function*))
+        ;; What cannot be opened leaves the profile there is.
+        (draw window (list (list :drop-file (uiop:native-namestring directory))))
+        (is-true (wait-until #'job-done-p))
+        (draw window)
+        (is (eq :failed (icicl::job-state icicl::*job*)))
+        (is (eq :opened (icicl::profile-status icicl::*profile*)))
+        (draw window (list (list :drop-file (uiop:native-namestring (first files)))))
+        (is-true (wait-until #'job-done-p))
+        (draw window)
+        (is (null icicl::*job*))))))
