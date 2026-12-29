@@ -63,11 +63,17 @@
   "True if OBJECT is a proper list, and TEST is true of all in it."
   (and (listp object) (ignore-errors (list-length object)) (every test object)))
 
-(defun tree-p (object)
-  (and (list-of-p #'identity object)
+(defparameter *tree-depth* 1000
+  "How deep a tree in a file may be. The trees that are drawn and merged are walked
+by functions that call themselves, and sb-sprof keeps some 60 frames of a stack.")
+
+(defun tree-p (object &optional (room *tree-depth*))
+  "True if OBJECT is (name count . trees), and no deeper than ROOM."
+  (and (plusp room)
+       (list-of-p #'identity object)
        (stringp (first object))
        (typep (second object) 'unsigned-byte)
-       (every #'tree-p (cddr object))))
+       (every (lambda (child) (tree-p child (1- room))) (cddr object))))
 
 (defun source-p (object)
   (and (list-of-p #'stringp object) (= 3 (length object))))
@@ -80,15 +86,58 @@
               (every (lambda (number) (typep number 'unsigned-byte)) (list elapsed count pause))
               (tree-p tree)))))
 
+(defparameter *archive-start* "(:icicl-profile ")
+
+(defun refuse-character (stream character)
+  (declare (ignore stream))
+  (error "There is a ~a outside the strings." character))
+
+(defvar *archive-readtable*
+  (let ((readtable (copy-readtable nil)))
+    (dolist (character '(#\# #\' #\` #\,) readtable)
+      (set-macro-character character #'refuse-character nil readtable)))
+  "Reads what PRINT-PROFILE writes: lists, strings, numbers and keywords, and none
+of the characters that mean more. With #1= a list could contain itself, #100000000()
+is a vector of that size, and for each ' the reader calls itself, as it does for
+each list.")
+
+(defun nested-within-p (text limit)
+  "True if no list in TEXT is inside more than LIMIT others, itself counted. This
+is found out before the text is read, since the reader calls itself for each
+list, and a full stack cannot always be recovered from."
+  (let ((depth 0) (escaped nil) (within nil)) ; WITHIN: NIL, the " or | that ends it, or :COMMENT
+    (loop for character across text
+          do (cond (escaped (setf escaped nil))
+                   ((eq within :comment) (when (eql character #\Newline) (setf within nil)))
+                   ((eql character #\\) (setf escaped t))
+                   (within (when (eql character within) (setf within nil)))
+                   (t (case character
+                        ((#\" #\|) (setf within character))
+                        (#\; (setf within :comment))
+                        (#\( (when (> (incf depth) limit) (return nil)))
+                        (#\) (decf depth)))))
+          finally (return t))))
+
+(defun archive-start-p (path)
+  "True if the file PATH begins as a profile does. No more of it is read: it may
+be anything, of any size."
+  (with-open-file (in path :external-format :utf-8)
+    (let ((start (make-string (length *archive-start*))))
+      (and (= (length start) (read-sequence start in))
+           (string= start *archive-start*)))))
+
 (defun read-archive (path)
   "The list in the file PATH. It is not evaluated, whatever is in it."
-  (let ((text (handler-case (uiop:read-file-string path :external-format :utf-8)
+  (let ((text (handler-case (and (archive-start-p path)
+                                 (uiop:read-file-string path :external-format :utf-8))
                 (file-error () (error "~a cannot be read." (uiop:native-namestring path)))
-                (stream-error () ""))))
-    (if (eql 0 (search "(:icicl-profile " text))
-        (handler-case (read-plainly text)
-          (error () (error "~a is damaged." (file-namestring path))))
-        (error "~a is not a profile saved by icicl." (file-namestring path)))))
+                (stream-error () nil))))
+    (unless text
+      (error "~a is not a profile saved by icicl." (file-namestring path)))
+    ;; A tree is in the list of a batch, in that of the batches, in that of the file.
+    (or (and (nested-within-p text (+ 3 *tree-depth*))
+             (ignore-errors (let ((*readtable* *archive-readtable*)) (read-plainly text))))
+        (error "~a is damaged." (file-namestring path)))))
 
 (defun archived-profile (&key mode program saved sources batches)
   "A profile of what a file has, or NIL if that is not as it should be."

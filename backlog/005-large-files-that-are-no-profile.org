@@ -1,0 +1,37 @@
+#+TITLE: 005 A large file that is no profile is refused unread
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Profiles in files
+:DEPENDS:
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+A file that does not begin as a profile does is refused after its first characters, however large it is.
+
+Found by the review of 2026-12-29. /Read/, not run.
+
+* Scope
+- =src/archive.lisp:83-91=: =read-archive= reads the whole file into a string with =uiop:read-file-string=, four octets for
+  each character, and only then looks for =(:icicl-profile= at its start. =search= goes through all of the text when it
+  does not begin so
+- A log or a table of some gigabytes, dropped on the window by mistake, fills the heap. In the executable that ends
+  icicl. It should say "... is not a profile saved by icicl"
+- Read the first 16 characters and compare them before the rest is read
+
+* Acceptance criteria
+- A test shows that a file which does not begin as a profile is refused after no more than its beginning was read
+- The refusals in =other-files-are-refused= are as before
+- =just check= passes
+
+* References
+- [[file:../src/archive.lisp][src/archive.lisp]]
+
+* Results
+Done on 2026-12-29.
+- =src/archive.lisp=: =archive-start-p= reads the first 16 characters of the file and compares them. =read-archive= reads
+  the rest only if they are those of a profile
+- Test =a-file-is-refused-by-its-beginning= opens =/dev/zero=, which has no end: it is refused as no profile.
+  =other-files-are-refused= passes as before
+- A file that begins as a profile and is larger than the heap is still read whole. =start-job= now handles a full heap
+  (001), so that is said in the window if SBCL can recover from it

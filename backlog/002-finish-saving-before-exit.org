@@ -1,0 +1,41 @@
+#+TITLE: 002 A save is finished before icicl exits
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Profiles in files
+:DEPENDS:
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+A profile that was asked to be saved is in its file when icicl has exited, however soon after Save the window was closed.
+
+Found by the review of 2026-12-29. /Read/, not run.
+
+* Scope
+- =src/view-archive.lisp:34-39=: =begin-saving= writes on another thread, and the dialog closes at once
+- =src/main.lisp:16-28=, =build.lisp:6=: when the window closes, =show-window= returns and the executable calls
+  =(sb-ext:exit :abort t)=, which ends the writing thread wherever it is. With a long profile, Ctrl+S, Enter and Ctrl+Q in
+  quick succession leave no file, or the older one, and a =*.part= file in =~/.local/share/icicl=. Nothing is said
+- Wait for a save that is under way before =show-window= returns. An opening need not be waited for
+- The second Ctrl+C still exits at once (=handle-interrupt=)
+
+* Acceptance criteria
+- A test starts a save that takes a while, ends the window as =show-window= does, and finds the whole file and no
+  =*.part= file
+- =just check= passes
+
+* References
+- [[file:../src/view-archive.lisp][src/view-archive.lisp]], [[file:../src/main.lisp][src/main.lisp]], [[file:../build.lisp][build.lisp]]
+
+* Decisions
+- =forget-job=, which Start calls, keeps a saving that is under way. Otherwise it could no longer be waited for, and a
+  second one could be started beside it
+
+* Results
+Done on 2026-12-29.
+- =src/view-archive.lisp=: a job knows its thread and whether it saves. =finish-saving= waits for a saving that is under
+  way
+- =src/main.lisp=: =show-window= calls it when the window has closed, after the sampling has ended
+- Test =a-save-is-finished-before-icicl-ends= saves 300 batches of 4000 functions each and calls =finish-saving= at once:
+  the job is done, the file is the only one in its directory, and it opens. With an empty =finish-saving= it fails
+- =docs/guide.md= says it

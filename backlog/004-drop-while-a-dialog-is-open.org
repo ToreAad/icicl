@@ -1,0 +1,46 @@
+#+TITLE: 004 What is saved is what was there when Save was asked for
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Profiles in files
+:DEPENDS:
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+The file that Save writes has the profile that was shown when the dialog opened, and a file dropped on the window never
+changes that or is lost without a word.
+
+Found by the review of 2026-12-29. /Read/, not run.
+
+* Scope
+- =src/view-archive.lisp:119-121=: =archive-dialogs= begins to open a dropped file also while a dialog is open
+- =src/view-archive.lisp:45-49=: =finish-opening= then stops the sampling and replaces =*profile*=
+- =src/view-archive.lisp:34-35=: =begin-saving= reads =*profile*= only when Save is pressed. So: sampling =game=, "Save..."
+  suggests =game-<time>.icicl=, =old.icicl= is dropped on the window, Save is pressed. The sampling of =game= has been
+  stopped and its samples are gone, and =game-<time>.icicl= has the profile from =old.icicl=
+- If Save is pressed before the opening is done, =start-job= puts the save in =*job*= and the profile that was opened is
+  dropped without a word
+- A file dropped while a dialog is open is not opened. The profile to save is the one that was there when the dialog
+  opened
+
+* Acceptance criteria
+- A test opens the dialog for saving, drops a saved profile on the window and presses Save: the profile shown is the one
+  that was there, it is the one in the file, and no job for opening was started
+- =just check= passes
+
+* References
+- [[file:../src/view-archive.lisp][src/view-archive.lisp]]
+
+* Decisions
+- A file dropped in the very frame where a dialog was asked for is opened, and the dialog is not. Then no dialog is ever
+  open while a file is being opened
+- Ctrl+S and Ctrl+O do nothing while a dialog is open, for the same reason
+
+* Results
+Done on 2026-12-29.
+- =src/view-archive.lisp=: =archive-dialogs= opens nothing, dropped or asked for, while =dialog-open-p=. The profile is
+  noted in =*to-save*= when the dialog for saving opens, and =save-dialog= gives that one to =begin-saving=
+- Test =a-file-dropped-on-a-dialog-is-not-opened=: with a profile of 300 batches dropped on the dialog for saving, no job
+  starts, the profile shown stays, and the file that Enter saves has the one batch that was there. It fails when drops
+  are taken while a dialog is open
+- =docs/guide.md= says when a file can be dropped

@@ -14,7 +14,8 @@
            (sleep 1)))
 
 (defun show-window ()
-  "Open the window, and return when it has been closed. Profiling ends with it."
+  "Open the window, and return when it has been closed. Profiling ends with it,
+and a profile that is being saved is saved first."
   (pushnew 'count-gc sb-ext:*after-gc-hooks*)
   (ui:reset-ui)
   (use-style *dark-style*)
@@ -25,7 +26,8 @@
          (rl:run 'frame :title "icicl" :width 1280 :height 860 :idle t)
       (setf *open* nil)
       (stop-profile)
-      (bt:destroy-thread sampler))))
+      (bt:destroy-thread sampler)
+      (finish-saving))))
 
 (defun start ()
   "Open the window from a REPL, on a thread of its own, unless it is open."

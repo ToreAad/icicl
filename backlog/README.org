@@ -1,0 +1,19 @@
+#+TITLE: icicl backlog
+
+One file for each piece of work, numbered in the order they were made. An item has a
+STATUS of TODO, DOING or DONE, its epic, what it depends on, and its goal, scope and
+acceptance criteria. Finished items say what was done and where.
+
+icicl is a live profiler for running SBCL images. =docs/development.md= says how it works
+and how to work on it.
+
+* Profiles in files
+What a review of =6a9287a=, which added saving and opening, found on 2026-12-29.
+
+| Item | Status | Title |
+|------+--------+-------|
+| [[file:001-circular-and-deep-trees.org][001]] | DONE | A file with a circular or very deep tree is refused |
+| [[file:002-finish-saving-before-exit.org][002]] | DONE | A save is finished before icicl exits |
+| [[file:003-enter-on-save-shows-the-dialog.org][003]] | DONE | Save chosen with Enter shows the dialog |
+| [[file:004-drop-while-a-dialog-is-open.org][004]] | DONE | What is saved is what was there when Save was asked for |
+| [[file:005-large-files-that-are-no-profile.org][005]] | DONE | A large file that is no profile is refused unread |

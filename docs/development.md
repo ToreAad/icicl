@@ -78,6 +78,9 @@ Three decisions that are not obvious from the code:
 
 A saved profile is a list, as text; `archive.lisp` begins with its form. When you change what a
 batch contains, change `*archive-version*` too, so that older files are refused with a reason.
+A file may come from anybody, so it is read with a readtable of its own, which knows lists,
+strings, numbers and keywords and refuses `#`, `'`, `` ` `` and `,`. Write nothing that needs
+them.
 
 The agent uses internal functions of `sb-sprof` (`extract-traces`,
 `call-with-each-profile-buffer` and others). If a new SBCL breaks icicl, look there first;

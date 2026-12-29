@@ -1,0 +1,47 @@
+#+TITLE: 003 Save chosen with Enter shows the dialog
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Profiles in files
+:DEPENDS:
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+The dialog for saving is shown also when Save was chosen with the keyboard, so that the path can be read and changed
+before anything is written.
+
+Found by the review of 2026-12-29, and shown with a window in memory: both ways below left a saved file and no dialog.
+
+* Scope
+- =src/view-archive.lisp:63-67, 79-86, 115-128=: a button or a menu item is clicked in the frame where Return goes down.
+  =archive-dialogs= opens the dialog in that same frame, =path-field= gives the new field the keyboard, and the field says
+  that the same Return was pressed in it. =save-dialog= then calls =begin-saving= with the suggested path
+- Tab to "Save..." in the Profile window and Enter does it, and so does Alt, Down, Down, Down, Enter for icicl > Save this
+  profile... The profile is written to =~/.local/share/icicl/<program>-<time>.icicl= and the status says "Saved in ..."
+- The dialog for opening has the same fault, but its field is empty at first, so Enter does nothing there
+- Enter in the frame where a dialog opens means nothing to the dialog
+
+* Acceptance criteria
+- A test chooses "Save this profile..." from the menu with the keyboard alone: the dialog is open, nothing is saved, and a
+  second Enter saves
+- The same for the "Save..." button reached with Tab
+- =just check= passes
+
+* References
+- [[file:../src/view-archive.lisp][src/view-archive.lisp]], [[file:../src/view-profile.lisp][src/view-profile.lisp]] (the buttons), [[file:../src/app.lisp][src/app.lisp]] (the menu)
+
+* Decisions
+- The field gets the keyboard in the frame after the one where the dialog opens, not in the same frame with that
+  frame's Enter left out. That was the first try, and it showed a second fault: when a menu closes, raclette takes the
+  keyboard back to where it was before Alt, at the end of that frame. So a dialog chosen in the menu with the keyboard
+  had no field to write in, and Enter did nothing there. A frame later both are over
+- The test of the button has a window of its own with one button, which asks to save as the one in Profile does. To
+  know which of the widgets of Profile has the keyboard, a test would have to count presses of Tab
+
+* Results
+Done on 2026-12-29.
+- =src/view-archive.lisp=: =archive-dialogs= notes in =*dialog-opened*= which dialog it opened, and tells that dialog in
+  the next frame to take the keyboard
+- Tests =save-chosen-in-the-menu-with-enter-shows-the-dialog= (Alt, Down, Down, Down, Enter in the whole interface) and
+  =save-chosen-on-a-button-with-enter-shows-the-dialog= (Tab, Enter): the dialog is open and nothing is saved, and a
+  second Enter saves one file. Both fail when the field takes the keyboard in the frame where the dialog opens

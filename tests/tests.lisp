@@ -125,10 +125,12 @@
 
 ;;; The interface, drawn without a screen: see docs/testing.md of raclette.
 
+(defvar *frame* 'icicl::frame "The function that draws a frame.")
+
 (defun draw (window &rest frames)
   "Draw a frame of WINDOW after each list of events in FRAMES, and some more."
   (dolist (events (append frames '(() () ())))
-    (apply #'rl:frame window 'icicl::frame events)))
+    (apply #'rl:frame window *frame* events)))
 
 (defun press (key) (list (list (list :key-down key)) (list (list :key-up key))))
 
@@ -218,6 +220,59 @@
                      (failure-of (lambda ()
                                    (icicl::open-profile (merge-pathnames "none" directory))))))))
 
+(defun archive-text (tree)
+  "Text of a file with one batch, whose tree is the text TREE."
+  (format nil "(:icicl-profile 1 :mode :cpu :program \"p\" :saved 1 :sources () :batches ((:mode :cpu :elapsed 1 :count 1 :pause 1 :tree ~a)))" tree))
+
+(defun deep-tree (levels)
+  "Text of a tree of calls LEVELS deep."
+  (with-output-to-string (out)
+    (loop repeat (1- levels) do (write-string "(\"f\" 0 " out))
+    (write-string "(\"f\" 1)" out)
+    (loop repeat (1- levels) do (write-char #\) out))))
+
+(defun shared-tree (levels)
+  "Text of a tree where both children at each level are the same list."
+  (if (zerop levels)
+      "(\"f\" 1)"
+      (format nil "(\"f\" 0 #~d=~a #~:*~:*~d#)" levels (shared-tree (1- levels)))))
+
+(test trees-that-cannot-be-walked-are-refused
+  (with-directory (directory)
+    (let ((path (merge-pathnames "a.icicl" directory)))
+      (flet ((refusal (tree)
+               (write-text-file path (archive-text tree))
+               (or (failure-of (lambda () (icicl::open-profile path))) "")))
+        ;; One that contains itself, one that takes 2^64 steps to walk, and two
+        ;; that fill the stack of the reader.
+        (is-true (search "damaged" (refusal "#1=(\"all\" 0 #1#)")))
+        (is-true (search "damaged" (refusal (shared-tree 64))))
+        (is-true (search "damaged" (refusal (deep-tree 1000000))))
+        (is-true (search "damaged"
+                         (refusal (format nil "(\"all\" ~a0)"
+                                          (make-string 1000000 :initial-element #\')))))
+        (is-true (search "damaged" (refusal "#100000000(\"all\" 0)")))
+        (is-true (search "damaged" (refusal (deep-tree (1+ icicl::*tree-depth*)))))
+        ;; The deepest that is taken can be merged and ranked.
+        (is (equal "" (refusal (deep-tree icicl::*tree-depth*))))
+        (let ((tree (icicl::profile-tree (icicl::open-profile path) 60)))
+          (is (= 1 (icicl::node-total tree)))
+          (is (= 1 (length (rank-functions tree)))))))))
+
+(test lists-are-counted-as-the-reader-meets-them
+  (is-true (icicl::nested-within-p "(a (b) (c))" 2))
+  (is-false (icicl::nested-within-p "(a (b (c)))" 2))
+  ;; What is in a string, a name or a comment opens no list.
+  (is-true (icicl::nested-within-p (format nil "(\"((\\\"((\" |((| \\( ; ((~%)") 1))
+  ;; A string that ends after a \, and a comment that ends after one.
+  (is-false (icicl::nested-within-p "(\"\\\\\" (()))" 2))
+  (is-false (icicl::nested-within-p (format nil "(; \\~%(()))") 2)))
+
+(test a-file-is-refused-by-its-beginning
+  ;; This one has no end, so reading all of it first would never be done.
+  (is-true (search "not a profile"
+                   (failure-of (lambda () (icicl::open-profile #p"/dev/zero"))))))
+
 (test paths-are-as-people-write-them
   (is (null (icicl::written-path "")))
   (is (null (icicl::written-path "/tmp/")))
@@ -229,7 +284,8 @@
   "Run BODY with an interface that nobody has used yet."
   `(let ((icicl::*profile* nil) (icicl::*function* nil) (icicl::*focus* '())
          (icicl::*job* nil) (icicl::*path* "") (icicl::*saved* #())
-         (icicl::*dialog-asked* nil) (icicl::*order* '(1 . :down)) (icicl::*transcript* '()) (icicl::*input* "")
+         (icicl::*dialog-asked* nil) (icicl::*dialog-opened* nil) (icicl::*to-save* nil)
+         (icicl::*order* '(1 . :down)) (icicl::*transcript* '()) (icicl::*input* "")
          (icicl::*image-open* nil) (icicl::*symbols-open* nil) (icicl::*listener-open* nil)
          (ui:*style* icicl::*dark-style*)
          (,window (rl:make-offscreen-window 1280 860)))
@@ -288,6 +344,38 @@
 
 (defun job-done-p () (not (icicl::job-working-p)))
 
+(defun fill-the-stack (n) (1+ (fill-the-stack (1+ n))))
+
+(test a-job-that-fills-the-stack-fails
+  (let ((icicl::*job* nil))
+    (icicl::start-job "Working." (lambda (job) (declare (ignore job)) (fill-the-stack 0)))
+    (is-true (wait-until #'job-done-p))
+    (is (eq :failed (icicl::job-state icicl::*job*)))
+    (is-true (search "stack" (icicl::job-text icicl::*job*)))))
+
+(defun long-profile ()
+  "A profile that takes a while to write."
+  (let ((profile (made-up-profile))
+        (tree (list* "all" 0 (loop for i below 4000
+                                   collect (list (format nil "game::function-~d" i) i)))))
+    (dotimes (i 300 profile)
+      (icicl::add-batch profile (list :mode :cpu :elapsed 1000 :count 100 :pause 5 :tree tree)))))
+
+(test a-save-is-finished-before-icicl-ends
+  (with-directory (directory)
+    (let* ((icicl::*job* nil) (icicl::*profile* (long-profile))
+           (path (merge-pathnames "long.icicl" directory)))
+      (icicl::begin-saving path)
+      (is-true (icicl::saving-p))
+      ;; Starting to profile forgets what was said of files, but not this.
+      (icicl::forget-job)
+      (is-true (icicl::saving-p))
+      ;; As SHOW-WINDOW does when the window has closed.
+      (icicl::finish-saving)
+      (is (eq :done (icicl::job-state icicl::*job*)))
+      (is (equal (list path) (uiop:directory-files directory)))
+      (is (= icicl::*batches-kept* (length (icicl::profile-batches (icicl::open-profile path))))))))
+
 (test a-profile-is-saved-and-opened-in-the-window
   (with-directory (directory)
     (with-interface (window)
@@ -319,3 +407,74 @@
         (is-true (wait-until #'job-done-p))
         (draw window)
         (is (null icicl::*job*))))))
+
+(defun dialog-open-p (window)
+  "True if a dialog for a file is open in WINDOW. That is asked in a frame of it."
+  (let ((open nil))
+    (rl:frame window (lambda () (funcall *frame*) (setf open (icicl::dialog-open-p))))
+    open))
+
+(defun saved-with-enter-p (window)
+  "With the dialog for saving just asked for, true if it is open and nothing was
+saved, and Enter then saves what there is in one file."
+  (and (dialog-open-p window)
+       (null icicl::*job*)
+       (null (icicl::saved-profiles))
+       (progn (apply #'draw window (press :return))
+              (wait-until #'job-done-p))
+       (not (dialog-open-p window))
+       (= 1 (length (icicl::saved-profiles)))))
+
+(test save-chosen-in-the-menu-with-enter-shows-the-dialog
+  (with-directory (directory)
+    (with-interface (window)
+      (setf icicl::*profile* (made-up-profile))
+      ;; icicl > Save this profile..., with the keyboard alone.
+      (dolist (key '(:left-alt :down :down :down :return))
+        (apply #'draw window (press key)))
+      (is-true (saved-with-enter-p window)))))
+
+(defvar *on-button* nil "True if the button of BUTTON-FRAME has the keyboard.")
+
+(defun button-frame ()
+  "A window with one button, which asks to save as the one in Profile does."
+  (rl:clear 0)
+  (ui:with-ui ()
+    (ui:window ("Button" :x 20 :y 20 :width 300 :height 120)
+      (when (ui:button "Save...") (icicl::ask-to-save))
+      (setf *on-button* (ui:item-active-p)))
+    (icicl::archive-dialogs)))
+
+(test save-chosen-on-a-button-with-enter-shows-the-dialog
+  (with-directory (directory)
+    (with-interface (window)
+      (let ((*frame* 'button-frame) (*on-button* nil))
+        (setf icicl::*profile* (made-up-profile))
+        (apply #'draw window (press :tab))
+        (is-true *on-button*)
+        (apply #'draw window (press :return))
+        (is-true (saved-with-enter-p window))))))
+
+(test a-file-dropped-on-a-dialog-is-not-opened
+  (with-directory (directory)
+    (with-interface (window)
+      (let ((old (icicl::save-profile (long-profile) (merge-pathnames "old.icicl" directory)))
+            (profile (made-up-profile)))
+        (setf icicl::*profile* profile)
+        (icicl::ask-to-save)
+        (draw window)
+        (draw window (list (list :drop-file (uiop:native-namestring old))))
+        (is (null icicl::*job*))
+        (is-true (saved-with-enter-p window))
+        (is (eq profile icicl::*profile*))
+        ;; What was saved is the profile that was there, with its one batch.
+        (is (= 1 (length (icicl::profile-batches
+                          (icicl::open-profile (first (icicl::saved-profiles)))))))
+        ;; A file dropped in the frame where a dialog is asked for is opened, and
+        ;; the dialog is not.
+        (icicl::ask-to-save)
+        (draw window (list (list :drop-file (uiop:native-namestring old))))
+        (is-false (dialog-open-p window))
+        (is-true (wait-until #'job-done-p))
+        (draw window)
+        (is (eq :opened (icicl::profile-status icicl::*profile*)))))))

@@ -1,0 +1,60 @@
+#+TITLE: 001 A file with a circular or very deep tree is refused
+:PROPERTIES:
+:STATUS: DONE
+:EPIC: Profiles in files
+:DEPENDS:
+:CREATED: 2026-12-29
+:END:
+
+* Goal
+A file that is damaged, or made to do harm, is refused with a message. It never ends icicl and never leaves Save and Open
+disabled.
+
+Found by the review of 2026-12-29. The condition was shown to be no =error=; the rest was /read/.
+
+* Scope
+- =src/archive.lisp:66-70=: =tree-p= calls itself for every child, with no limit. The reader takes =#1== and =#1#= also when
+  =*read-eval*= is nil, so a tree can contain itself:
+  #+begin_example
+  (:icicl-profile 1 :mode :cpu :program "p" :saved 1 :sources ()
+   :batches ((:mode :cpu :elapsed 1 :count 1 :pause 1 :tree #1=("all" 0 #1#))))
+  #+end_example
+  =tree-p= then fills the control stack. So does a tree that is only very deep. A tree that names the same child twice at
+  each level, =#1#= =#1#=, is not circular but takes time that doubles with each level
+- =src/view-archive.lisp:26-30=, =src/archive.lisp:114=: a full stack is a =storage-condition=, which is no =error=. Neither
+  =handler-case= in =start-job= nor =ignore-errors= in =open-profile= handles it. In the executable, which has no debugger,
+  icicl exits. In the development image the thread stops in the debugger and the job stays =:working=, so Save and Open
+  stay disabled
+- Refuse labels in a file, since =print-profile= never writes them, and refuse a tree that is deeper than a profile can be.
+  Let a job that ends with any serious condition say so and become =:failed=
+
+* Acceptance criteria
+- A file with a tree that contains itself, one with a child shared at every level, and one that is a million levels deep
+  are each refused as damaged, quickly, in a test
+- A job whose work fills the stack becomes =:failed= with a message, in a test
+- =just check= passes
+
+* References
+- [[file:../src/archive.lisp][src/archive.lisp]], [[file:../src/view-archive.lisp][src/view-archive.lisp]], [[file:../src/target.lisp][src/target.lisp]] (=read-plainly=)
+
+* Decisions
+- A full stack is not caught around the reader. The first try did that, and one run of three ended SBCL itself, deep
+  in the reader. A stack that fills while memory is being taken cannot be recovered from, and the reader makes lists
+  all the time. So the text is gone through once before it is read, and refused if its lists are more than 1003 inside
+  each other
+- =#= is refused wherever it is outside a string, not only =#1==: =#100000000()= is a vector of that size. ='=, =`= and =,=
+  are refused too, since the reader calls itself for each, and a million of them fill the stack with no list at all
+- A tree may be 1000 deep. The agent sends trees 64 deep at most, which is what sb-sprof keeps of a stack: measured with
+  a function that calls itself 20000 times
+
+* Results
+Done on 2026-12-29.
+- =src/archive.lisp=: =*archive-readtable*= refuses =#=, ='=, =`= and =,=. =nested-within-p= counts how deep the lists are
+  before =read-archive= reads them. =tree-p= takes no tree deeper than =*tree-depth*=
+- =src/view-archive.lisp=: =start-job= handles every =serious-condition=, so a job that fills the stack or the heap
+  becomes =:failed= and says so
+- Tests =trees-that-cannot-be-walked-are-refused=, =lists-are-counted-as-the-reader-meets-them= and
+  =a-job-that-fills-the-stack-fails=: a tree that contains itself, one with the same child twice at each of 64 levels, one
+  a million deep, a million quotes and a vector of a hundred million are each refused as damaged. A tree 1000 deep is
+  opened, merged and ranked, and one of 1001 is refused
+- =docs/development.md= says what the readtable takes

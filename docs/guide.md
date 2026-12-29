@@ -162,12 +162,13 @@ something. Click the thread you care about to see it alone.
 **Save...**, or Ctrl S, writes the profile to a file. You can save while icicl is sampling, or
 after **Stop**. The file has the last five minutes at most, which is all that icicl keeps,
 whatever range is chosen. It is suggested to put it in `~/.local/share/icicl`, or below
-`$XDG_DATA_HOME` if that is set.
+`$XDG_DATA_HOME` if that is set. If you quit while a long profile is being written, icicl ends
+when it is in its file.
 
 To open one, do any of these:
 
 - Press **Open...**, or Ctrl O, and choose from those saved there, or write the path of another.
-- Drop the file on the window.
+- Drop the file on the window, while no dialog is open in it.
 - Start icicl with it: `icicl FILE`.
 
 The profile that is opened takes the place of the one shown, and ends its sampling; save that
